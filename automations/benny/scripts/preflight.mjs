@@ -47,28 +47,58 @@ function config(path) {
     must(typeof marker?.[key] === "string" && marker[key].trim(), "Configure the staging marker " + key + ".");
   }
   featureMapPath(data.staging.featureMap);
-  return { staging, marker };
+  const storefrontOrigins = new Set([staging, ...origins(data.staging.storefrontOrigins, "Additional storefront origins")]);
+  const checkout = data.staging.checkout;
+  let checkoutOrigins = new Set();
+  let shop;
+  if (checkout !== undefined) {
+    checkoutOrigins = new Set(origins(checkout?.origins, "Checkout origins"));
+    must(checkoutOrigins.size > 0, "Configure at least one checkout origin.");
+    shop = checkout.myshopifyDomain;
+    must(typeof shop === "string" && /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.myshopify\.com$/.test(shop),
+      "Configure the exact checkout myshopifyDomain.");
+  }
+  for (const origin of [...storefrontOrigins, ...checkoutOrigins]) {
+    must(origin !== helpScout && origin !== "https://team-dev-store.myshopify.com", "Configure actual staging origins.");
+  }
+  return { storefrontOrigins, checkoutOrigins, marker, shop };
 }
 
-function checkStaging(config, candidate, merchantOrigin) {
+function origins(values = [], label) {
+  must(Array.isArray(values), label + " must be an array of exact HTTPS origins.");
+  return values.map(value => httpsUrl(value, label, true).origin);
+}
+
+function checkStaging(config, candidate, merchantOrigins, checkout) {
   const url = httpsUrl(candidate, "Candidate staging URL");
-  if (merchantOrigin) {
-    const merchant = httpsUrl(merchantOrigin, "Merchant origin", true).origin;
-    must(config.staging !== merchant, "Configured staging matches the merchant origin.");
+  for (const merchant of origins(merchantOrigins, "Merchant origin")) {
+    must(!config.storefrontOrigins.has(merchant) && !config.checkoutOrigins.has(merchant),
+      "Configured staging matches a merchant origin.");
   }
-  must(url.origin === config.staging, "Candidate origin does not match the configured staging origin.");
+  const pathname = decodeURIComponent(url.pathname);
+  if (checkout) {
+    must(config.checkoutOrigins.has(url.origin), "Candidate origin is not configured for staging checkout.");
+    must(/^\/checkouts\/[^/]/.test(pathname), "Candidate URL is not a staging checkout session.");
+    return;
+  }
+  must(config.storefrontOrigins.has(url.origin), "Candidate origin is not configured for the staging storefront.");
+  must(!/^\/(?:[^/]+\/)?checkouts?(?:\/|$)/i.test(pathname), "Use checkout preflight for checkout URLs.");
 }
 
 try {
   const [path, action, ...args] = process.argv.slice(2);
-  const arity = { validate: [0], navigate: [1, 2], observe: [2, 3] };
-  must(path && Object.hasOwn(arity, action) && arity[action].includes(args.length),
-    "Usage: node preflight.mjs <config> validate | navigate <url> [merchant-origin] | observe <url> <marker-value> [merchant-origin]");
+  const arity = { validate: 0, navigate: 1, observe: 2, "checkout-navigate": 1, "checkout-observe": 2 };
+  must(path && Object.hasOwn(arity, action) && (action === "validate" ? args.length === 0 : args.length >= arity[action]),
+    "Usage: node preflight.mjs <config> validate | navigate <url> | observe <url> <marker-value> | checkout-navigate <url> | checkout-observe <url> <observed-myshopify-domain>. Append known merchant origins to navigation and observation commands.");
   const settings = config(path);
-  if (action === "navigate") checkStaging(settings, args[0], args[1]);
+  if (action !== "validate") {
+    checkStaging(settings, args[0], args.slice(arity[action]), action.startsWith("checkout-"));
+  }
   if (action === "observe") {
-    checkStaging(settings, args[0], args[2]);
     must(args[1] === settings.marker.value, "Observed staging marker does not equal the configured value.");
+  }
+  if (action === "checkout-observe") {
+    must(args[1] === settings.shop, "Observed checkout myshopifyDomain does not match the staging shop.");
   }
   console.log("Benny " + action + " preflight passed.");
 } catch (error) {

@@ -1,2 +1,6 @@
 /dist/
 /.hstack-build-*/
+/core/skills/hoang-mode/scripts/node_modules
+/core/skills/statechart/scripts/test
+/.local-evidence
+/core/skills/statechart/scripts/test

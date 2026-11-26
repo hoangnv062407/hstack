@@ -11,5 +11,7 @@ hstack dùng chung các skill và playbook kỹ thuật trên Cursor, Claude Cod
 | Chạy một ca Help Scout qua Benny | [04 · Luồng Benny](guide/04-benny.md) |
 | Thêm skill hoặc đổi adapter | [05 · Tùy chỉnh hstack](guide/05-tuy-chinh.md) |
 | Xử lý lỗi cài đặt, MCP hoặc staging | [06 · Xử lý sự cố](guide/06-xu-ly-su-co.md) |
+| Cấu hình và vận hành watcher Help Scout | [07 · Tiếp nhận yêu cầu từ Help Scout](guide/07-helpscout-intake.md) |
+| Gọi Benny từ ticket, tra app ID và sao chép mẫu lệnh | [08 · Gọi Benny từ ticket Help Scout](guide/08-goi-benny-tu-ticket.md) |
 
 Cách tổ chức tài liệu dựa trên [pstack docs](https://github.com/cursor/plugins/tree/main/pstack/docs). Các lệnh, đường dẫn và quy tắc vận hành trong bộ này áp dụng cho hstack.

@@ -5,7 +5,7 @@ Read the [shared conventions](shared.md).
 | Intent | Claude Code |
 | --- | --- |
 | Bundled skill | Invoke `/hstack:hstack-…` or read the installed `SKILL.md`. |
-| Task / subagent type | Use `Agent` with a supported type, such as `hstack:hstack-poteto-agent`, `hstack:hstack-comment-sicko`, or `general-purpose`. Use enforceable read-only tool permissions when required. |
+| Task / subagent type | Use `Agent` with a supported type, such as `hstack:hstack-hoang-agent`, `hstack:hstack-comment-sicko`, or `general-purpose`. Use enforceable read-only tool permissions when required. |
 | Cloud / branch | Use `isolation: "worktree"` for parallel edits when supported. Give the worker the exact base SHA. |
 | Background, resume, attachments | Use fields accepted by the active Agent tool. Pass file paths or prior findings in the brief when a field is unavailable. |
 | Model and reasoning | Translate Cursor defaults only where there is a host equivalent. Keep optional role overrides in `~/.claude/rules/hstack-models.md`. |

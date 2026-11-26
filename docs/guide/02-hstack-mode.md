@@ -19,7 +19,7 @@ Hoàn thành khi bộ lọc giữ đúng lựa chọn sau reload và luồng xó
 | Chẩn đoán chậm với phép đo cụ thể | Perf issue |
 | Ước lượng hoặc chia một thay đổi thành nhiều giai đoạn | Multi-phase plan |
 
-Xem [router và danh sách playbook](../../core/skills/poteto-mode/SKILL.md) để biết điều kiện chọn từng nhánh. Khi chuyển chủ đề trong cùng phiên, nói rõ đây là việc mới và nêu mục tiêu mới để router chọn lại playbook.
+Xem [router và danh sách playbook](../../core/skills/hoang-mode/SKILL.md) để biết điều kiện chọn từng nhánh. Khi chuyển chủ đề trong cùng phiên, nói rõ đây là việc mới và nêu mục tiêu mới để router chọn lại playbook.
 
 Chọn skill trực tiếp khi bạn đã biết mình cần thao tác nào. `hstack-architect` phác thảo cấu trúc dữ liệu và ranh giới module. `hstack-tdd` dẫn dắt thay đổi bằng kiểm thử hành vi. `hstack-deslop` rà phần diff trước khi commit. Các nguyên tắc trong router giúp agent quyết định bước nào cần prototype, đo đạc hoặc đối chiếu độc lập.
 

@@ -9,4 +9,4 @@ Ghi trước một hành vi phân biệt bản lỗi với bản đúng. Với l
 
 Có thể tạo skill `verify-<app>` bằng `hstack-create-verification-skill` để lưu cách chạy app, fixture và các hành trình chính. Với một thuộc tính cần chứng minh trong phạm vi mô hình, dùng `hstack-create-formal-verification-skill`.
 
-Khi người dùng đã yêu cầu xuất bản, [playbook mở PR](../../core/skills/poteto-mode/playbooks/opening-a-pr.md) yêu cầu draft, tiêu đề kỹ thuật và body rỗng. Giữ bằng chứng support ở kênh riêng và xác nhận lại trạng thái draft sau khi mở. Chính sách cho ticket Help Scout nằm trong [quy tắc Benny](../../automations/benny/policy.md).
+Khi người dùng đã yêu cầu xuất bản, [playbook mở PR](../../core/skills/hoang-mode/playbooks/opening-a-pr.md) yêu cầu draft, tiêu đề kỹ thuật và body rỗng. Giữ bằng chứng support ở kênh riêng và xác nhận lại trạng thái draft sau khi mở. Chính sách cho ticket Help Scout nằm trong [quy tắc Benny](../../automations/benny/policy.md).

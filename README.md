@@ -24,6 +24,8 @@ Edit `core/`, `adapters/`, `automations/benny/`, `manifests/`, or `docs/` and re
 
 For a shared Codex and Antigravity checkout, install the shared skills and documentation once, keep both agent directories, and follow the adapter for the active harness.
 
-Run `hstack-mode` for general engineering. For support, start with `hstack-setup-benny` and the [Benny workflow](automations/benny/README.md). Benny requires direct Chrome DevTools MCP access to the existing local Chrome session, an approved staging origin with an observable marker, and a staging preview that can run the code under test. Help Scout defaults to read-only. The publication path is a verified draft PR with an empty body.
+Run `hstack-mode` for general engineering. For support, start with `hstack-setup-benny` and the [Benny workflow](automations/benny/README.md). Benny requires direct Chrome DevTools MCP access to the existing local Chrome session, an approved work surface. Staging routes require an exact staging origin, an observable marker, and a preview that can run the code under test. Help Scout defaults to read-only. The publication path is a verified draft PR with an empty body.
 
-The source carries the [pstack license](LICENSE). Bundled `deslop` carries its own upstream license in its skill directory.
+The source carries the [hstack license](LICENSE). Bundled `deslop` carries its own upstream license in its skill directory.
+
+For staff-triggered intake, see [how to call Benny from a Help Scout ticket](docs/guide/08-goi-benny-tu-ticket.md) and the [watcher setup guide](docs/guide/07-helpscout-intake.md).

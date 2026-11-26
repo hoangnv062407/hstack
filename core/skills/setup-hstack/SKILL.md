@@ -1,5 +1,5 @@
 ---
-name: setup-pstack
+name: setup-hstack
 description: Configure optional hstack model and reasoning choices per engineering role for the active harness.
 ---
 

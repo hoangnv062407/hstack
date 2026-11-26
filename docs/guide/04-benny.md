@@ -8,7 +8,7 @@ Benny chạy theo yêu cầu trong một phiên local có Chrome DevTools MCP. C
 
 Chạy `hstack-triage-issue-reports` với conversation đã mở và đường dẫn config. Kết quả `ready` cung cấp các triệu chứng, hành vi mong đợi, dấu hiệu xác nhận lỗi và fixture cần dựng. Nếu thiếu dữ liệu, giữ kết quả `needs-evidence` hoặc `blocked` để tránh suy đoán.
 
-Chạy `hstack-reproduce-and-fix-issues` với kết quả `ready` và cùng config. Agent kiểm tra repository và bản sửa đã có, chạy preflight trên staging, rồi tìm nguyên nhân sau khi có hai lần tái hiện. Với bản sửa mới, agent kiểm tra lại trên preview phục vụ revision đã sửa. Chỉ yêu cầu xuất bản khi bạn muốn workflow mở draft PR sau khi các kiểm tra đạt.
+Chạy `hstack-reproduce-and-fix-issues` với kết quả `ready` và cùng config. Benny kiểm tra repository và bản sửa đã có, rồi tái hiện và kiểm chứng trên môi trường phù hợp. Nếu kết quả là bản sửa mã nguồn và các kiểm tra bắt buộc đều đạt, Benny mặc định mở draft PR. Bạn có thể yêu cầu giữ thay đổi local. Với lỗi tương thích theme, Benny kiểm tra theme bị lỗi và các hồi quy liên quan, chỉ đối chiếu shop thứ hai khi cần làm rõ nguyên nhân hoặc rủi ro.
 
 Ví dụ với báo cáo đăng ký B2B làm phát sinh sự kiện xóa dữ liệu. Dùng địa chỉ khách hàng tổng hợp và bộ ghi sự kiện thuộc staging. Chạy cả mật khẩu hợp lệ lẫn không hợp lệ, rồi đối chiếu phản hồi form, trạng thái khách hàng và sự kiện có thực sự phát sinh. Thông báo thành công trên form chỉ chứng minh kết quả phía form.
 

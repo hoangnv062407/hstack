@@ -9,6 +9,11 @@
   },
   "staging": {
     "origin": "https://team-dev-store.myshopify.com",
+    "storefrontOrigins": [],
+    "checkout": {
+      "origins": ["https://team-dev-store.myshopify.com"],
+      "myshopifyDomain": "team-dev-store.myshopify.com"
+    },
     "marker": {
       "selector": "[data-hstack-environment]",
       "attribute": "data-hstack-environment",
