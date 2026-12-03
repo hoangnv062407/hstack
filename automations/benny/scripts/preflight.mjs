@@ -17,17 +17,17 @@ function httpsUrl(input, label, originOnly = false) {
   return url;
 }
 
-function featureMapPath(path) {
-  must(typeof path === "string" && path.trim() && !isAbsolute(path), "Feature map must be workspace-relative.");
+function workspaceFile(path, label) {
+  must(typeof path === "string" && path.trim() && !isAbsolute(path), label + " must be workspace-relative.");
   const workspace = realpathSync(process.cwd());
   const isInside = file => {
     const local = relative(workspace, file);
     return local && local !== ".." && !local.startsWith(".." + sep) && !isAbsolute(local);
   };
   const requested = resolve(workspace, path);
-  must(isInside(requested), "Feature map must stay inside the workspace.");
+  must(isInside(requested), label + " must stay inside the workspace.");
   const actual = realpathSync(requested);
-  must(isInside(actual) && statSync(actual).isFile(), "Feature map must be a file inside the workspace.");
+  must(isInside(actual) && statSync(actual).isFile(), label + " must be a file inside the workspace.");
 }
 
 function config(path) {
@@ -46,7 +46,8 @@ function config(path) {
   for (const key of ["selector", "attribute", "value"]) {
     must(typeof marker?.[key] === "string" && marker[key].trim(), "Configure the staging marker " + key + ".");
   }
-  featureMapPath(data.staging.featureMap);
+  workspaceFile(data.staging.featureMap, "Feature map");
+  if (data.verificationSkill !== undefined) workspaceFile(data.verificationSkill, "Verification skill");
   const storefrontOrigins = new Set([staging, ...origins(data.staging.storefrontOrigins, "Additional storefront origins")]);
   const checkout = data.staging.checkout;
   let checkoutOrigins = new Set();

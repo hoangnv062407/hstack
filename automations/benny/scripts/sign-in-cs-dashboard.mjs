@@ -12,6 +12,7 @@ const target = staging ? HSTACK_STAGING_ORIGIN : CS_DASHBOARD_BOGO_PLUS_URL;
 const password = staging ? HSTACK_STAGING_PASSWORD : CS_DASHBOARD_BOGO_PLUS_PASSWORD;
 if (!target || !password || (!staging && !username)) throw new Error('Missing sign-in credentials.');
 const origin = new URL(target).origin;
+const targetPath = new URL(target).pathname;
 if (!origin.startsWith('https://')) throw new Error('Sign-in requires HTTPS.');
 if (staging && (target !== origin || stagingOrigin !== origin || !new URL(origin).hostname.endsWith('.myshopify.com'))) {
   throw new Error('The requested staging origin does not match the private Shopify staging configuration.');
@@ -35,7 +36,7 @@ function request(method, params) {
     const timer = setTimeout(() => {
       lines.off('line', receive);
       reject(new Error(method + ' timed out.'));
-    }, 30000);
+    }, params?.name === 'new_page' ? 50000 : 30000);
     lines.on('line', receive);
     server.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: current, method, params }) + '\n');
   });
@@ -44,13 +45,29 @@ async function tool(name, args = {}) {
   const result = await request('tools/call', { name, arguments: args });
   return result.content.map(item => item.text).join('\n');
 }
+
+function existingSignInPage(pages) {
+  for (const line of pages.split('\n')) {
+    const page = /^\s*(\d+):.*\((https?:\/\/[^\s]+)\)(.*)$/.exec(line);
+    if (!page) continue;
+    const pageContext = /\bisolatedContext=(\S+)/.exec(page[3])?.[1];
+    if (pageContext !== (staging ? context : undefined)) continue;
+    const url = new URL(page[2]);
+    if (url.origin === origin && (staging || url.pathname === targetPath)) return Number(page[1]);
+  }
+}
+
 try {
   await request('initialize', { protocolVersion: '2024-11-05', capabilities: {},
     clientInfo: { name: 'benny-dashboard-sign-in', version: '1' } });
   server.stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n');
-  const pages = await tool('new_page', { url: target, ...(staging && context ? { isolatedContext: context } : {}) });
-  const selected = pages.split('\n').find(line => /^\s*\d+: .* \[selected\](?:\s|$)/.test(line));
-  const pageId = Number(selected?.match(/^\s*(\d+):/)?.[1]);
+  let pageId = existingSignInPage(await tool('list_pages'));
+  if (pageId === undefined) {
+    const pages = await tool('new_page', { url: target, timeout: 45000,
+      ...(staging && context ? { isolatedContext: context } : {}) });
+    const selected = pages.split('\n').find(line => /^\s*\d+: .* \[selected\](?:\s|$)/.test(line));
+    pageId = Number(selected?.match(/^\s*(\d+):/)?.[1]);
+  }
   if (!Number.isInteger(pageId)) throw new Error('Sign-in tab missing.');
   if (staging) {
     const evaluate = fn => tool('evaluate_script', { pageId, function: fn });

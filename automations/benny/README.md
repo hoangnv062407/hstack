@@ -10,7 +10,11 @@ Use the [Benny policy](policy.md) throughout. Help Scout is read-only by default
 
 ## Chrome DevTools MCP consent on Windows
 
-Agents can run the [Chrome consent helper](scripts/allow-chrome-debugging.ps1) while starting an authorized direct Chrome DevTools MCP connection. Run it concurrently with the connection, in the same signed-in Windows desktop as the intended Chrome window.
+The [Chrome MCP wrapper](scripts/chrome-mcp-with-consent.mjs) starts the [consent helper](scripts/allow-chrome-debugging.ps1) in the same signed-in Windows desktop as Chrome. It waits for the helper to report `CONSENT_READY` before sending the first `list_pages` request. That request can trigger the native consent popup. Browser work proceeds after `list_pages` succeeds. On failure, the wrapper returns the error and holds back any pending tool calls.
+
+For ticket runs the wrapper refuses requests to create a named `isolatedContext`. Benny starts in the existing Chrome window and checks for an authorized signed-in account before starting sign-in or registration. A journey that requires a different identity can use a matching session already open.
+
+Connection diagnostics are stored in `state/chrome-consent` under the private Help Scout watcher directory. The JSONL filename starts with the request key when available. Entries report the MCP process start, the request and response timestamps for `initialize` and `tools/list`, and any outstanding startup requests when the client disconnects or the process exits. Browser connection entries report helper startup and readiness, the `list_pages` request and result, and whether the dialog was found and Allow invoked. Manual sessions use the `session` prefix.
 
 ```powershell
 powershell.exe -NoProfile -File <helper-path> -WaitSeconds 30

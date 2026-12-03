@@ -39,6 +39,9 @@ Khai báo các biến môi trường sau cho chương trình theo dõi.
 | `HSTACK_BENNY_WORKSPACE` | Đường dẫn tuyệt đối đến workspace đã cài skill và cấu hình Benny. |
 | `HSTACK_HELPSCOUT_STATE_DIR` | Thư mục riêng để lưu trạng thái lâu dài, nằm ngoài Git. Dùng chung thư mục này cho các phiên quét cùng hộp thư. |
 | `HSTACK_CLAUDE_TRANSCRIPTS` | Tùy chọn nếu thư mục phiên Claude khác mặc định `~/.claude/projects/D--Agapi`. Watcher đọc thư mục này để trả lời `[usage]`. |
+| `HSTACK_SHOP_TEST_EMAIL` | Email test dự phòng khi chưa có tệp danh sách tài khoản Shop. Lưu trong tệp môi trường riêng của watcher. |
+
+Benny đọc `%LOCALAPPDATA%/hstack-helpscout/shop-test-accounts.json` khi chọn tài khoản Shop. Tệp riêng này chứa một mảng JSON các địa chỉ email được phép dùng. Benny ưu tiên phiên Chrome đã đăng nhập đúng một tài khoản trong danh sách và kiểm tra danh tính trước khi thao tác. Nếu công việc cần mã qua Gmail, Benny chỉ dùng hộp thư khớp với tài khoản đang xác minh.
 
 Dùng tùy chọn `--env-file` của Node.js để nạp `watch.env`. Để quét một lượt, chạy `node automations/benny/scripts/helpscout-intake.mjs intake` từ thư mục gốc của hstack. Trong gói đã cài đặt, chương trình nằm tại `benny/scripts/helpscout-intake.mjs` bên dưới thư mục tài liệu của môi trường chạy agent.
 
@@ -60,7 +63,7 @@ Sau khi nạp các biến môi trường, chạy lệnh sau từ thư mục gố
 node automations/benny/scripts/helpscout-intake.mjs watch
 ```
 
-Watcher quét hộp thư theo chu kỳ 60 giây và xác nhận các yêu cầu hợp lệ. Khi đến lượt, runner mở workspace đã cấu hình và chạy skill `hstack-helpscout-intake`. Nếu runner lỗi, watcher ghi lỗi cho yêu cầu tương ứng và tiếp tục phục vụ các lượt khác. Nhấn **Ctrl+C** để dừng nhận yêu cầu mới và chờ các lượt đã nhận hoàn tất. Giữ nguyên thư mục trạng thái khi khởi động lại.
+Watcher bắt đầu vòng quét khoảng mỗi 20 giây khi API đáp ứng kịp. Vòng đầu dùng mốc `HSTACK_HELPSCOUT_SINCE`. Các vòng sau chỉ lấy ticket có thay đổi kể từ mốc quét đã lưu, lùi thêm hai phút để đọc lại các thay đổi sát ranh giới. Biên nhận theo ID note giúp tránh chạy trùng. Khi Help Scout trả `429`, watcher đợi 60 giây rồi thử lại từ mốc trước. Khi đến lượt, runner mở workspace đã cấu hình và chạy skill `hstack-helpscout-intake`. Nếu runner lỗi, watcher ghi lỗi cho yêu cầu tương ứng và tiếp tục phục vụ các lượt khác. Nhấn **Ctrl+C** để dừng nhận yêu cầu mới và chờ các lượt đã nhận hoàn tất. Giữ nguyên thư mục trạng thái khi khởi động lại.
 
 ## Chạy nền trên Windows
 
@@ -75,6 +78,8 @@ Tạo tệp `%LOCALAPPDATA%\hstack-helpscout\watch.env` một lần. Khai báo `
 Trong gói đã cài đặt, chạy `watch-helpscout.ps1` nằm cạnh `helpscout-intake.mjs`. Có thể dùng `-EnvFile` để chỉ định tệp cấu hình khác. Xem `watch.err` để biết lỗi API hoặc lỗi khởi chạy và `watch.log` để lấy mã các yêu cầu đã tiếp nhận. Dừng chương trình theo dõi trước khi thay thông tin xác thực.
 
 ### CS Dashboard credentials
+
+Trước khi sửa source, Benny phải kiểm tra cài đặt hoặc override của CS Dashboard cho đúng app và shop. Nếu có phương án phù hợp, Benny kiểm chứng trước trên staging hoặc bằng thử nghiệm cục bộ trong trình duyệt. Nếu chọn sửa source, note kết quả phải nêu cài đặt đã kiểm tra và lý do phương án CS Dashboard không đáp ứng yêu cầu.
 
 Với staging Shopify của đội, đặt `HSTACK_STAGING_ORIGIN` và `HSTACK_STAGING_PASSWORD` trong tệp môi trường riêng của watcher. Khi staging chuyển đến `/password`, Benny dùng helper Chrome DevTools để mở khóa đúng origin đã cấu hình rồi kiểm tra marker của theme.
 

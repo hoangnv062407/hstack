@@ -3,6 +3,7 @@ param(
   [long]$ChromeWindowHandle = 0,
   [int]$RequestProcessId = 0,
   [switch]$WatchRequest,
+  [switch]$SignalReady,
   [switch]$DryRun
 )
 $ErrorActionPreference = 'Stop'
@@ -75,6 +76,7 @@ namespace HstackChromeConsent {
 $deadline = [DateTime]::UtcNow.AddSeconds($WaitSeconds)
 $clickAttempts = 0
 $approvedDialogs = @()
+$readySent = $false
 do {
   [HstackChromeConsent.NativeWindow]::AttachToInputDesktop()
   $candidates = @()
@@ -94,6 +96,12 @@ do {
 
   if ($ChromeWindowHandle -ne 0 -and -not ($windowHandles | Where-Object { $_.ToInt64() -eq $ChromeWindowHandle }) -and -not ($chromeProcesses | Where-Object { $_.MainWindowHandle.ToInt64() -eq $ChromeWindowHandle })) {
     Stop-ConsentCheck 'CHROME_WINDOW_NOT_FOUND' 'The requested Chrome window handle is not present.' @('Refresh the intended Chrome window handle; do not reuse a stale handle.') 13
+  }
+
+  if ($SignalReady -and -not $readySent -and ($windowHandles.Count -gt 0 -or $chromeProcesses.Count -gt 0)) {
+    [pscustomobject]@{ code = 'CONSENT_READY'; sessionId = $desktopSession;
+      visibleWindowCount = [Math]::Max($windowHandles.Count, $chromeProcesses.Count) } | ConvertTo-Json -Compress
+    $readySent = $true
   }
 
   $testHandles = [System.Collections.Generic.HashSet[IntPtr]]::new()
@@ -161,8 +169,10 @@ do {
         popupHandle = $candidate.popupHandle.ToInt64() } | ConvertTo-Json -Compress
       exit 0
     }
+    if ($SignalReady) { '{"code":"CONSENT_DIALOG_FOUND"}' }
     $invoke = $candidate.button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
     $invoke.Invoke()
+    if ($SignalReady) { '{"code":"CONSENT_ALLOW_INVOKED"}' }
     $clickAttempts++
     $closed = $false
     for ($attempt = 0; $attempt -lt 20; $attempt++) {

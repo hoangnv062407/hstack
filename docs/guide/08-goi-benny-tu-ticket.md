@@ -57,7 +57,7 @@ Nếu chưa biết app, dùng `[hstack]` và cung cấp dấu hiệu nhận di�
 Watcher thường quét cách nhau khoảng **60 giây**, cộng thời gian xử lý lượt quét. Việc xác nhận tiếp nhận và việc khởi chạy Claude là hai mốc riêng.
 
 - **Cùng project hoặc cùng ticket** chạy lần lượt theo thứ tự watcher tiếp nhận. Hai app ID trỏ về cùng tệp cấu hình Benny dùng chung hàng đợi.
-- **Khác project** có thể chạy đồng thời. Ví dụ, một lượt có[cart-drawer] và một lượt có `[bogo-plus]` có thể chạy song song nếu cả hai đã được định tuyến và không phải chờ một lượt chạy riêng đứng trước.
+- **Khác project** có thể chạy đồng thời. Ví dụ, một lượt có `[cart-drawer]` và một lượt có `[bogo-plus]` có thể chạy song song nếu cả hai đã được định tuyến và không phải chờ một lượt chạy riêng đứng trước.
 - **Chưa xác định project** thì lượt đó chạy riêng. Một lượt chỉ có `[hstack]` có thể phải đợi các lượt trước và cũng có thể giữ các lượt phía sau.
 
 | Trạng thái | Ý nghĩa |

@@ -1,12 +1,14 @@
 import { spawn } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
-import { appendFile, mkdir, open, readFile, unlink, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, open, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { renderTicketQuery } from './ticket-queries.mjs';
 import { recordStage, stageLabels } from './token-usage.mjs';
 
 const base = new URL('https://api.helpscout.net/v2/');
+const watchIntervalMs = 20000;
+const scanOverlapMs = 120000;
 const trigger = /^(?:\s|<\/?(?:p|div|span|strong|b)(?:\s[^>]*)?>)*\[hstack\]/i;
 const silent = /\[silent\]/i;
 const noteText = note => (note?.body ?? '').replace(/<[^>]*>/g, ' ')
@@ -110,23 +112,43 @@ async function checkMailbox(api, conversation, mailbox) {
   return record;
 }
 
-export async function intake(api, { mailbox, since, stateDir, operatorIds, ticketNumber, transcriptDir },
+export async function intake(api, config, activeKeys, controls) {
+  for await (const claim of scan(api, config, activeKeys, controls)) return claim;
+  return null;
+}
+
+async function* scan(api, {
+  mailbox, since, stateDir, operatorIds, ticketNumber, transcriptDir, trace, modifiedSince = since, signal
+},
   activeKeys = () => new Set(), controls) {
   mailbox = id(mailbox);
-  if (!Number.isFinite(Date.parse(since))) throw new Error('Set a valid intake start timestamp.');
+  const eligibleSince = Date.parse(since);
+  if (!Number.isFinite(eligibleSince)) throw new Error('Set a valid intake start timestamp.');
   const operators = new Set(operatorIds.map(id));
   if (!operators.size) throw new Error('Configure at least one Help Scout operator ID.');
   await mkdir(stateDir, { recursive: true });
-  const query = new URLSearchParams({ mailbox, status: 'all', modifiedSince: new Date(since).toISOString().replace(/\.\d{3}Z$/, 'Z') });
+  const query = new URLSearchParams({ mailbox, status: 'all', sortField: 'modifiedAt', sortOrder: 'desc' });
+  if (ticketNumber) query.set('number', ticketNumber);
+  else query.set('modifiedSince', new Date(modifiedSince).toISOString().replace(/\.\d{3}Z$/, 'Z'));
+  trace?.('scan started');
+  const conversations = new Map();
   for await (const entry of pages(api, 'conversations?' + query, 'conversations')) {
+    if (signal?.aborted) return;
     if (id(entry.mailboxId) !== mailbox) throw new Error('Unexpected mailbox in conversation listing.');
     if (ticketNumber && String(entry.number) !== ticketNumber) continue;
-    const conversation = id(entry.id);
+    conversations.set(id(entry.id), entry);
+  }
+  for (const [conversation, entry] of conversations) {
+    if (signal?.aborted) return;
+    trace?.(`reading ticket #${entry.number}`);
     const history = await threads(api, conversation);
+    trace?.(`ticket #${entry.number}: ${history.length} threads, latest IDs ${history.map(thread => String(thread.id))
+      .filter(value => /^[1-9]\d*$/.test(value)).sort((a, b) => Number(b) - Number(a)).slice(0, 5).join(', ')}`);
     for (const note of [...history].sort((a, b) => Number(a.id) - Number(b.id))) {
+      if (signal?.aborted) return;
       if (note.type !== 'note' || note.createdBy?.type !== 'user' ||
           !operators.has(String(note.createdBy.id)) ||
-          !(Date.parse(note.createdAt) >= Date.parse(since))) continue;
+          !(Date.parse(note.createdAt) >= eligibleSince)) continue;
       const command = /^\[(status|usage|stop|continue)\]$/i.exec(noteText(note))?.[1].toLowerCase() ??
         (/^\[continue\]\s+\[silent\]$/i.test(noteText(note)) ? 'continue' : undefined);
       if (['stop', 'continue'].includes(command) && !controls) continue;
@@ -134,9 +156,9 @@ export async function intake(api, { mailbox, since, stateDir, operatorIds, ticke
       if (!queryCommand && !trigger.test(note.body ?? '')) continue;
       const source = id(note.id);
       const key = `${conversation}-${source}`;
+      trace?.(`checking ${command ?? 'hstack'} request ${key}`);
       const intent = join(stateDir, key + '.intent');
       const receipt = join(stateDir, key + '.json');
-      const record = await checkMailbox(api, conversation, mailbox);
       try {
         await writeFile(intent, '', { flag: 'wx' });
       } catch (error) {
@@ -151,7 +173,9 @@ export async function intake(api, { mailbox, since, stateDir, operatorIds, ticke
       }
       let body = 'Đã tiếp nhận yêu cầu. Đang đọc và phân loại ticket.';
       let continuation;
+      let record;
       try {
+        record = await checkMailbox(api, conversation, mailbox);
         if (command === 'stop') {
           const count = controls.stop(conversation, source);
           body = count ? `Đã yêu cầu dừng ${count} lượt trên ticket này. Hàng đợi sẽ tiếp tục khi runner thoát.`
@@ -160,7 +184,7 @@ export async function intake(api, { mailbox, since, stateDir, operatorIds, ticke
           if (controls.hasJobs(conversation)) {
             body = 'Ticket này còn lượt đang xử lý hoặc xếp hàng. Chờ lượt đó kết thúc trước khi tiếp tục.';
           } else {
-            continuation = await priorRun(stateDir, mailbox, conversation, source, history);
+            continuation = await priorRun(stateDir, mailbox, conversation, source, await threads(api, conversation));
             if (continuation) {
               queryCommand = undefined;
               body = `Đã tiếp nhận yêu cầu tiếp tục từ lượt ${continuation.key}.`;
@@ -191,12 +215,12 @@ export async function intake(api, { mailbox, since, stateDir, operatorIds, ticke
       }), { flag: 'wx' });
       if (queryCommand) continue;
       await recordEvent(stateDir, key, 'accepted');
-      return continuation ? {
+      yield continuation ? {
         ...handoff(key, record, continuation.original, history, note), previousKey: continuation.key
       } : handoff(key, record, note, history);
     }
   }
-  return null;
+  trace?.(`scan finished (${conversations.size} conversations)`);
 }
 
 async function priorRun(stateDir, mailbox, conversation, before, history) {
@@ -349,8 +373,24 @@ export async function dispatchAndVerify(api, config, claim, dispatch, signal) {
 }
 
 export async function watch(api, config, {
-  signal, intervalMs = 60000, onClaim, onRateLimit, onError = console.error, onProgress = () => {}, routes
+  signal, intervalMs = watchIntervalMs, rateLimitMs = 60000,
+  onClaim, onRateLimit, onError = console.error, onProgress = () => {}, routes
 }) {
+  const cursorPath = config.ticketNumber ? undefined : join(config.stateDir, `scan-${id(config.mailbox)}.json`);
+  const eligibleSince = Date.parse(config.since);
+  const operators = [...new Set(config.operatorIds.map(id))].sort().join(',');
+  let checkpoint;
+  if (cursorPath) {
+    try {
+      const saved = JSON.parse(await readFile(cursorPath, 'utf8'));
+      if (saved?.since === eligibleSince && saved.operators === operators &&
+          Number.isFinite(saved.startedAt) && saved.startedAt <= Date.now()) {
+        checkpoint = saved.startedAt;
+      }
+    } catch (error) {
+      if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error;
+    }
+  }
   const jobs = new Set();
   const controls = {
     hasJobs: ticket => [...jobs].some(job => job.ticket === ticket && !job.controller.signal.aborted),
@@ -400,11 +440,13 @@ export async function watch(api, config, {
     }
   };
   while (!signal.aborted) {
+    const startedAt = Date.now();
+    const modifiedSince = checkpoint === undefined ? eligibleSince : Math.max(eligibleSince, checkpoint - scanOverlapMs);
+    let rateLimited = false;
     try {
-      while (!signal.aborted) {
-        const claim = await intake(api, config, () => new Set([...jobs].filter(job => job.running &&
-          !job.controller.signal.aborted).map(job => job.key)), controls);
-        if (!claim) break;
+      for await (const claim of scan(api, { ...config, modifiedSince, signal },
+        () => new Set([...jobs].filter(job => job.running && !job.controller.signal.aborted).map(job => job.key)),
+        controls)) {
         const app = noteText({ body: claim.request })
           .match(/^\[hstack\]\s*(?:\[silent\]\s*)?\[([a-z0-9]+(?:-[a-z0-9]+)*)\]/i)?.[1]?.toLowerCase();
         const project = routes && app && Object.hasOwn(routes, app) ? routes[app] : null;
@@ -420,12 +462,20 @@ export async function watch(api, config, {
           previousKey: claim.previousKey, controller: new AbortController(), dependencies, progress: Promise.resolve() });
         refresh();
       }
+      if (!signal.aborted && cursorPath) {
+        // The next poll overlaps this scan's start so changes made while it ran can be read again.
+        const pending = `${cursorPath}.${process.pid}.tmp`;
+        await writeFile(pending, JSON.stringify({ since: eligibleSince, operators, startedAt }), { mode: 0o600 });
+        await rename(pending, cursorPath);
+        checkpoint = startedAt;
+      }
     } catch (error) {
       if (error.status !== 429) throw error;
+      rateLimited = true;
       onRateLimit();
     }
     try {
-      await delay(intervalMs, undefined, { signal });
+      await delay(rateLimited ? rateLimitMs : Math.max(0, intervalMs - (Date.now() - startedAt)), undefined, { signal });
     } catch (error) {
       if (!signal.aborted || error.name !== 'AbortError') throw error;
     }
@@ -500,7 +550,8 @@ export function createDispatcher(env, { logDir } = {}) {
         if (signal?.aborted) { resolve({ stopped: true }); return; }
         const output = log?.fd ?? 'ignore';
         const runner = spawn(executable, [...args, prompt], {
-          cwd, env, stdio: ['ignore', output, output], windowsHide: true, detached: process.platform !== 'win32'
+          cwd, env: { ...env, HSTACK_BENNY_REQUEST_KEY: key },
+          stdio: ['ignore', output, output], windowsHide: true, detached: process.platform !== 'win32'
         });
         const stop = () => {
           if (runner.pid) stopping = Promise.resolve().then(() => terminateRunner(runner.pid))
@@ -541,7 +592,8 @@ async function main([command, key, ...otherArgs]) {
     ticketNumber: env.HSTACK_HELPSCOUT_TICKET_NUMBER ? id(env.HSTACK_HELPSCOUT_TICKET_NUMBER) : undefined,
     since: env.HSTACK_HELPSCOUT_SINCE,
     operatorIds: (env.HSTACK_HELPSCOUT_OPERATOR_IDS ?? '').split(',').map(value => value.trim()).filter(Boolean),
-    stateDir: env.HSTACK_HELPSCOUT_STATE_DIR
+    stateDir: env.HSTACK_HELPSCOUT_STATE_DIR,
+    trace: env.HSTACK_HELPSCOUT_TRACE === '1' ? message => console.error(`[${new Date().toISOString()}] ${message}`) : undefined
   };
   if (!config.stateDir) throw new Error('Set HSTACK_HELPSCOUT_STATE_DIR to a private persistent directory.');
   const api = createClient(env);
@@ -553,7 +605,7 @@ async function main([command, key, ...otherArgs]) {
     const stop = () => controller.abort();
     process.on('SIGINT', stop);
     process.on('SIGTERM', stop);
-    console.error('Watching Help Scout every 60 seconds. Press Ctrl+C to stop.');
+    console.error(`Watching Help Scout every ${watchIntervalMs / 1000} seconds. Press Ctrl+C to stop.`);
     try {
       await watch(api, config, {
         signal: controller.signal,

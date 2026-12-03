@@ -31,6 +31,8 @@ test('acknowledges one authorized note, resumes its full history and updates onl
       if (route === '/v2/conversations') {
         assert.equal(url.searchParams.get('mailbox'), '4');
         assert.equal(url.searchParams.get('modifiedSince'), since);
+        assert.equal(url.searchParams.get('sortField'), 'modifiedAt');
+        assert.equal(url.searchParams.get('sortOrder'), 'desc');
         return Response.json({ _embedded: { conversations: [record] } });
       }
       if (route === '/v2/conversations/10') return Response.json(record);
@@ -88,9 +90,14 @@ test('acknowledges one authorized note, resumes its full history and updates onl
   assert.equal(incomplete.status, 'failed');
   assert.match(incomplete.runnerError.message, /before recording a final outcome/);
   assert.match(history.at(-1).body, /Gặp lỗi.*private runner log/);
+  const handoff = await dispatchAndVerify(api, config, claim, async () => {
+    await update(api, config, claim.key, { status: 'blocked', summary: 'Cần hoàn tất CAPTCHA trong tab Shop.' });
+  });
+  assert.deepEqual(handoff, { status: 'blocked', runnerError: undefined });
+  assert.match(history.at(-1).body, /Bị chặn.*CAPTCHA/);
   await writeFile(join(stateDir, '10-22.json'), JSON.stringify({ conversation: '10', mailbox: '4', ownNote: '21' }));
   await assert.rejects(update(api, config, claim.key, { status: 'running', summary: 'Rejected' }), /Owned note/);
-  assert.deepEqual(mutations.map(([method]) => method), ['POST', 'PATCH', 'PATCH', 'PATCH', 'PATCH', 'PATCH', 'PATCH']);
+  assert.deepEqual(mutations.map(([method]) => method), ['POST', 'PATCH', 'PATCH', 'PATCH', 'PATCH', 'PATCH', 'PATCH', 'PATCH']);
   assert.equal(tokenRequests, 1);
 });
 
@@ -101,7 +108,7 @@ test('answers authorized ticket queries once without dispatching Claude', async 
   const logDir = join(stateDir, 'runner-logs');
   await mkdir(transcriptDir);
   await mkdir(logDir);
-  const config = { mailbox: 4, stateDir, transcriptDir, since, operatorIds: [5] };
+  const config = { mailbox: 4, stateDir, transcriptDir, since, operatorIds: [5], ticketNumber: '100' };
   const record = { id: 10, number: 100, mailboxId: 4 };
   const history = [
     { id: 81, type: 'note', body: 'Hstack · 10-21 · Đã hoàn thành. Đã xác minh.' },
@@ -124,7 +131,11 @@ test('answers authorized ticket queries once without dispatching Claude', async 
   }) + '\n');
   const posted = [];
   const api = createClient({ HELPSCOUT_ACCESS_TOKEN: 'fixture-token' }, async (url, { method, body }) => {
-    if (url.pathname === '/v2/conversations') return Response.json({ _embedded: { conversations: [record] } });
+    if (url.pathname === '/v2/conversations') {
+      assert.equal(url.searchParams.get('number'), '100');
+      assert.equal(url.searchParams.has('modifiedSince'), false);
+      return Response.json({ _embedded: { conversations: [record] } });
+    }
     if (url.pathname.endsWith('/threads')) return Response.json({ _embedded: { threads: history } });
     if (method === 'POST') {
       posted.push(JSON.parse(body).text);
@@ -152,12 +163,42 @@ test('watch retries a rate-limited scan and stops when cancelled', async () => {
     return Response.json({ _embedded: { conversations: [] } });
   });
   await watch(api, config, {
-    signal: controller.signal, intervalMs: 1,
+    signal: controller.signal, intervalMs: 1, rateLimitMs: 1,
     onClaim: () => assert.fail('No note should be claimed'),
     onRateLimit: () => { rateLimits += 1; }
   });
   assert.equal(attempts, 2);
   assert.equal(rateLimits, 1);
+});
+
+test('watch resumes from the last completed scan with overlap, including after rate limiting', async () => {
+  const stateDir = await mkdtemp(join(tmpdir(), 'hstack-helpscout-test-'));
+  const since = '2026-11-20T00:00:00Z';
+  const config = { mailbox: 4, since, operatorIds: [5], stateDir };
+  const cursor = join(stateDir, 'scan-4.json');
+  const empty = () => Response.json({ _embedded: { conversations: [] } });
+  const onClaim = () => assert.fail('No note should be claimed');
+  const first = new AbortController();
+  const firstQueries = [];
+  await watch(createClient({ HELPSCOUT_ACCESS_TOKEN: 'fixture-token' }, async url => {
+    firstQueries.push(url.searchParams.get('modifiedSince'));
+    if (firstQueries.length === 2) first.abort();
+    return empty();
+  }), config, { signal: first.signal, intervalMs: 1, onClaim });
+  const saved = JSON.parse(await readFile(cursor, 'utf8'));
+  const overlap = new Date(saved.startedAt - 120000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  assert.deepEqual(firstQueries, [since, overlap]);
+
+  const second = new AbortController();
+  const retryQueries = [];
+  await watch(createClient({ HELPSCOUT_ACCESS_TOKEN: 'fixture-token' }, async url => {
+    retryQueries.push(url.searchParams.get('modifiedSince'));
+    if (retryQueries.length === 1) return new Response(null, { status: 429 });
+    second.abort();
+    return empty();
+  }), config, { signal: second.signal, intervalMs: 1, rateLimitMs: 1, onRateLimit: () => {}, onClaim });
+  assert.deepEqual(retryQueries, [overlap, overlap]);
+  assert.deepEqual(JSON.parse(await readFile(cursor, 'utf8')), saved);
 });
 test('watch overlaps independent projects and drains each project in order', { timeout: 5000 }, async () => {
   const since = '2026-11-20T00:00:00Z';
@@ -166,12 +207,18 @@ test('watch overlaps independent projects and drains each project in order', { t
   const records = [10, 11, 12, 13].map(id => ({ id, number: 100 + id, mailboxId: 4 }));
   const apps = ['alpha', 'alpha', 'alpha', 'beta'];
   const separators = [' &nbsp;', '&#160;', '&#xA0;', ' &nbsp;'];
+  let listings = 0;
+  const threadReads = [];
   const api = createClient({ HELPSCOUT_ACCESS_TOKEN: 'fixture-token' }, async (url, { method }) => {
     if (method === 'POST') return new Response(null, { status: 201, headers: { 'Resource-ID': '88' } });
-    if (url.pathname === '/v2/conversations') return Response.json({ _embedded: { conversations: records } });
+    if (url.pathname === '/v2/conversations') {
+      listings++;
+      return Response.json({ _embedded: { conversations: records } });
+    }
     const [, , , conversation, resource] = url.pathname.split('/');
     const index = records.findIndex(record => String(record.id) === conversation);
     if (!resource) return Response.json(records[index]);
+    threadReads.push(conversation);
     return Response.json({ _embedded: { threads: [{
       id: 22, type: 'note', body: `<p>[hstack]${separators[index]}<strong>[${apps[index]}]</strong> repro</p>`,
       createdBy: { type: 'user', id: 5 }, createdAt: since
@@ -198,6 +245,8 @@ test('watch overlaps independent projects and drains each project in order', { t
     'start 10-22 alpha', 'start 13-22 beta', 'end 13-22',
     'end 10-22', 'start 11-22 alpha', 'end 11-22', 'start 12-22 alpha', 'end 12-22'
   ]);
+  assert.equal(listings, 1);
+  assert.deepEqual(threadReads, ['10', '11', '12', '13']);
   assert.deepEqual(queueNotes, [
     ['11-22', { status: 'queued', summary: 'Thứ 1 trong hàng đợi. Đang chờ ticket #110 xử lý xong.' }],
     ['12-22', { status: 'queued', summary: 'Thứ 2 trong hàng đợi. Đang chờ ticket #110 xử lý xong.' }],

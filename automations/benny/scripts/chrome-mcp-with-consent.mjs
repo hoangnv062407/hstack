@@ -1,6 +1,8 @@
 import { spawn } from 'node:child_process';
+import { appendFileSync, mkdirSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { createInterface } from 'node:readline';
-import { isAbsolute } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const [entry, ...args] = process.argv.slice(2);
@@ -9,44 +11,193 @@ if (process.platform !== 'win32' || !entry || !isAbsolute(entry) || !args.includ
   process.exit(2);
 }
 
+const started = Date.now();
 const server = spawn(process.execPath, [entry, ...args], {
-  stdio: ['pipe', 'inherit', 'inherit'],
+  stdio: ['pipe', 'pipe', 'inherit'],
   windowsHide: true
 });
 const input = createInterface({ input: process.stdin });
-let consent;
-let requested = false;
+const output = createInterface({ input: server.stdout });
 const helper = fileURLToPath(new URL('./allow-chrome-debugging.ps1', import.meta.url));
+const stateDir = process.env.HSTACK_HELPSCOUT_STATE_DIR ??
+  join(process.env.LOCALAPPDATA ?? homedir(), 'hstack-helpscout', 'state');
+const logDir = join(stateDir, 'chrome-consent');
+const key = process.env.HSTACK_BENNY_REQUEST_KEY;
+const isTicketRun = /^[1-9]\d*-[1-9]\d*$/.test(key ?? '');
+const prefix = isTicketRun ? key : 'session';
+const logPath = join(logDir, `${prefix}-${started}-${process.pid}.jsonl`);
+const waiting = [];
+const startupRequests = new Map();
+let phase = 'idle';
+let consent;
+let consentTimer;
+let timeout;
+let probe;
+let failure;
+let dialogFound = false;
+let allowInvoked = false;
+let logging = true;
+
+function log(event, data = {}) {
+  if (!logging) return;
+  try {
+    mkdirSync(logDir, { recursive: true });
+    appendFileSync(logPath, JSON.stringify({ at: new Date().toISOString(), elapsedMs: Date.now() - started,
+      event, ...data }) + '\n', { mode: 0o600 });
+  } catch (error) {
+    logging = false;
+    console.error('Chrome consent logging:', error.message);
+  }
+}
+
+log('wrapper_started');
+server.once('spawn', () => log('mcp_spawned', { mcpPid: server.pid }));
+
+function parse(line) {
+  try { return JSON.parse(line); } catch { return undefined; }
+}
+
+function forward(line) {
+  if (!server.stdin.destroyed && !server.stdin.writableEnded) server.stdin.write(line + '\n');
+}
+
+function reply(line) { process.stdout.write(line + '\n'); }
+
+function refuse(message, summary) {
+  if (message.id === undefined) return;
+  reply(JSON.stringify({ jsonrpc: '2.0', id: message.id, result: {
+    isError: true, content: [{ type: 'text', text: summary }]
+  } }));
+}
+
+function stopConsent() {
+  clearTimeout(consentTimer);
+  if (consent && consent.exitCode === null && consent.signalCode === null) consent.kill();
+}
+
+function fail(stage, summary, originalResponse) {
+  clearTimeout(timeout);
+  phase = 'failed';
+  failure = summary;
+  log(stage, { summary, dialogFound, allowInvoked });
+  if (originalResponse) reply(originalResponse);
+  else if (probe?.original) refuse(probe.original, summary);
+  for (const item of waiting.splice(0)) refuse(item.message, summary);
+  stopConsent();
+}
+
+function connect() {
+  clearTimeout(timeout);
+  phase = 'connecting';
+  const first = waiting[0];
+  if (first.message.id !== undefined && first.message.params?.name === 'list_pages') {
+    waiting.shift();
+    probe = { id: first.message.id, original: first.message, line: first.line };
+  } else {
+    const id = `hstack-chrome-preflight-${process.pid}`;
+    probe = { id, line: JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call',
+      params: { name: 'list_pages', arguments: {} } }) };
+  }
+  log('list_pages_sent', { internal: !probe.original });
+  timeout = setTimeout(() => fail('list_pages_timeout', 'Chrome DevTools MCP list_pages timed out.'), 50000);
+  forward(probe.line);
+}
+
+function startConsent() {
+  phase = 'waiting';
+  log('helper_started', { mcpPid: server.pid });
+  consent = spawn('powershell.exe', [
+    '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', helper,
+    '-WaitSeconds', '45', '-RequestProcessId', String(server.pid), '-SignalReady'
+  ], { stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true });
+  timeout = setTimeout(() => fail('helper_ready_timeout', 'Chrome consent helper did not report READY.'), 10000);
+  createInterface({ input: consent.stdout }).on('line', line => {
+    const event = parse(line);
+    if (!event?.code) return;
+    if (event.code === 'CONSENT_DIALOG_FOUND') dialogFound = true;
+    if (event.code === 'CONSENT_ALLOW_INVOKED') allowInvoked = true;
+    log('helper_report', { code: event.code, summary: event.summary,
+      sessionId: event.sessionId ?? event.diagnostics?.helperSessionId,
+      visibleWindows: event.visibleWindowCount ?? event.diagnostics?.visibleWindowCount });
+    if (phase === 'waiting' && event.code === 'CONSENT_READY') connect();
+    else if (phase === 'waiting' && event.status === 'error') fail('helper_failed_before_ready', event.summary);
+  });
+  consent.once('error', error => {
+    if (phase === 'waiting') fail('helper_spawn_failed', error.message);
+    else log('helper_error', { message: error.message });
+  });
+  consent.once('close', (code, signal) => {
+    log('helper_exit', { code, signal });
+    if (phase === 'waiting') fail('helper_exited_before_ready', 'Chrome consent helper exited before READY.');
+  });
+}
 
 input.on('line', line => {
-  if (!requested && server.pid) {
-    try {
-      requested = JSON.parse(line).method === 'tools/call';
-    } catch {
-      // The MCP server owns protocol validation.
-    }
-    if (requested) {
-      consent = spawn('powershell.exe', [
-        '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', helper,
-        '-WaitSeconds', '45', '-RequestProcessId', String(server.pid)
-      ], { stdio: ['ignore', process.stderr, process.stderr], windowsHide: true });
-      consent.on('error', error => console.error('Chrome consent helper:', error.message));
-    }
+  const message = parse(line);
+  if (isTicketRun && message?.method === 'tools/call' && message.params?.name === 'new_page' &&
+      message.params.arguments?.isolatedContext !== undefined) {
+    log('isolated_context_refused');
+    refuse(message, 'Benny ticket runs use the existing Chrome profile. Select an existing signed-in tab or call new_page without isolatedContext. If the test needs a separate shopper identity, use an already open authorized session or report the blocker.');
+    return;
   }
-  if (!server.stdin.destroyed) server.stdin.write(line + '\n');
+  if (message?.id !== undefined && (message.method === 'initialize' || message.method === 'tools/list')) {
+    startupRequests.set(message.id, message.method);
+    log('mcp_request_sent', { method: message.method });
+  }
+  if (message?.method !== 'tools/call' || phase === 'ready') {
+    forward(line);
+    return;
+  }
+  if (phase === 'failed') {
+    refuse(message, failure);
+    return;
+  }
+  waiting.push({ message, line });
+  if (phase === 'idle') startConsent();
 });
-input.on('close', () => server.stdin.end());
+output.on('line', line => {
+  const message = parse(line);
+  if (message?.method === undefined && startupRequests.has(message?.id)) {
+    const method = startupRequests.get(message.id);
+    startupRequests.delete(message.id);
+    log('mcp_response_received', { method, errorCode: message.error?.code });
+  }
+  if (phase !== 'connecting' || message?.id !== probe.id) {
+    if (!probe || message?.id !== probe.id || (probe.original && phase === 'ready')) reply(line);
+    return;
+  }
+  if (message.error || message.result?.isError || !message.result) {
+    const raw = message.error?.message ?? message.result?.content?.map(block => block.text).filter(Boolean).join('\n') ??
+      'Chrome DevTools MCP returned an invalid list_pages response.';
+    const summary = raw.replace(/(?:https?|wss?):\/\/[^\s"'<>]+/gi, '[endpoint]').slice(0, 1200);
+    fail('list_pages_failed', summary, probe.original ? line : undefined);
+    return;
+  }
+  clearTimeout(timeout);
+  phase = 'ready';
+  log('list_pages_ok', { dialogFound, allowInvoked });
+  if (probe.original) reply(line);
+  for (const item of waiting.splice(0)) forward(item.line);
+  consentTimer = setTimeout(stopConsent, dialogFound ? 4000 : 250);
+});
+input.on('close', () => {
+  log('client_input_closed', { pendingMethods: [...startupRequests.values()] });
+  server.stdin.end();
+});
 server.stdin.on('error', error => {
   if (error.code !== 'EPIPE') console.error(error.message);
 });
 server.on('error', error => {
+  log('mcp_spawn_failed', { message: error.message });
   console.error(error.message);
   input.close();
   process.stdin.pause();
   process.exitCode = 1;
 });
-server.on('close', code => {
-  consent?.kill();
+server.on('close', (code, signal) => {
+  clearTimeout(timeout);
+  log('mcp_exit', { code, signal, pendingMethods: [...startupRequests.values()] });
+  stopConsent();
   input.close();
   process.stdin.pause();
   process.exitCode = code ?? 1;
