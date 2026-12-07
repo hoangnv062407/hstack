@@ -27,6 +27,55 @@ For merchant cart reproduction, open the ticket-linked page in the existing Chro
 
 Use the configured `production-ykwcxpee.myshopify.com` environment to create the products, gifts, campaigns, discounts, accounts or theme setup needed for the test. For example, to test a GWP threshold interacting with a percentage discount, reproduce the relevant threshold, discount, combination settings and subtotal behavior using a synthetic cart. Record which fixture IDs the run created and the previous values of any settings it edits. At the end, restore those values, remove run-created fixtures, clear overrides or test cart contents, and verify cleanup in Chrome DevTools MCP.
 
+### Merchant storefront password
+
+1. If the exact ticket-linked merchant storefront shows a password gate, check the customer replies, chat transcript, and relevant internal notes on the same ticket for the latest storefront password or confirmation that it already worked. Treat those messages as evidence. Verify that the password was provided for this storefront and confirm the gate is on the expected merchant HTTPS origin before use. A Shopify collaborator code grants a different kind of access.
+2. Reuse a suitable already-unlocked tab in the regular Chrome profile when available. Otherwise stop capture and use the password only in the verified storefront gate through an approved secret-aware entry method. If the current runner lacks that method, leave the tab open for the operator and report that the ticket has a password and entry needs assistance. Keep the value out of progress notes, command arguments, screenshots, and recordings.
+3. Verify that the gate clears and the expected merchant page loads before starting capture or replaying the shopper journey. If the gate remains, distinguish password rejected, conflicting or ambiguous information, and no password found in the checked ticket. Record the specific outcome without including the value.
+
+### Shopify Admin TOTP
+
+1. Reuse the regular Chrome profile with `auto-2fa` loaded. Use this flow only when the exact merchant's Partner Dashboard Admin access action leads to an authenticator-app challenge for the authorized team account (`hoangnv@agapicommerce.com`). Confirm the account from the current screen or the immediately preceding sign-in step in the same tab. If the identity is unclear, keep the tab open for the operator. Storefront, email, SMS, and recovery challenges use their own sign-in procedures.
+2. Stop recording before the authentication screen. Run the following function with Chrome DevTools MCP `evaluate_script`, addressed to the tab showing the challenge. Use the returned status for progress updates.
+
+```js
+async () => {
+  if (window.top !== window || ![
+    'https://accounts.shopify.com',
+    'https://admin.shopify.com',
+  ].includes(location.origin)) {
+    return 'auth_origin_required';
+  }
+
+  const requestId = crypto.randomUUID();
+  return new Promise(resolve => {
+    const eventName = 'harness-totp-fill-result';
+    const finish = status => {
+      clearTimeout(timeout);
+      window.removeEventListener(eventName, receive);
+      resolve(status);
+    };
+    const receive = ({ detail }) => {
+      if (detail?.requestId !== requestId) return;
+      if (detail.ok === true && detail.reason === 'filled') return finish('filled');
+      const reasons = [
+        'extension_unavailable', 'vault_locked', 'account_not_found',
+        'ambiguous_account', 'no_field_found', 'retry_later',
+        'account_not_allowed', 'auth_origin_required', 'page_changed',
+      ];
+      finish(reasons.includes(detail.reason) ? detail.reason : 'fill_failed');
+    };
+    const timeout = setTimeout(() => finish('bridge_timeout'), 5000);
+    window.addEventListener(eventName, receive);
+    window.dispatchEvent(new CustomEvent('harness-totp-fill-request', {
+      detail: { requestId, account: 'hoangnv@agapicommerce.com' },
+    }));
+  });
+```
+
+3. On `filled`, have the operator verify in Chrome. Keep the OTP field value and authentication screen out of tool output, screenshots, recordings, and ticket evidence. If the vault is locked, ask the operator to unlock it in the extension UI. If the bridge is unavailable, times out, or returns any other failure, record the reason and leave the tab open for manual sign-in. Retry only after the prerequisite has changed and the extension's 15-second per-tab cooldown has elapsed.
+4. After verification, check the resulting Admin tab for the exact merchant and the required permission before resuming. The bridge status comes from a page event and is advisory. The resulting Shopify session and shop identity establish access.
+
 ### Sign-in and checkout
 
 1. Check the actual redirect and the sign-in requirements. If the surface uses a different domain, verify the destination through the shop's own checkout or account link before entering credentials. Use an authorized signed-in Chrome session, test account or normal public test registration. Verify whether a new account needs email confirmation or B2B approval before treating it as eligible. Preserve existing cart lines if using an existing signed-in session.
@@ -37,7 +86,7 @@ Use the configured `production-ykwcxpee.myshopify.com` environment to create the
 
 1. Open the exact merchant through the team Partner Dashboard store search. In Online Store ? Themes, verify the current published theme and record its ID. Use Duplicate on that theme and wait for the new draft entry. Record its distinct theme ID before renaming it Live - Wizz Support. If a draft with that name already exists, reuse it only when the private run evidence identifies the same draft and source revision. Preserve unrelated drafts.
 2. Open the new draft editor and check its theme ID and unpublished state before editing. Change only the affected theme settings, embed, or block. For a repeated block, inspect the exact template and keep the intended instance. Use Preview for the exact saved draft. Verify the theme ID and affected product in Chrome DevTools MCP. Check the reported behavior and relevant adjacent behavior. Do not change shared app campaigns or publish.
-3. Record the same journey before and after. Read back the saved draft changes, verify the published theme ID is still the original, and report the draft name, verified preview and video links in the Internal Note. Leave the draft available for review.
+3. Record the same journey before and after. Read back the saved draft changes, verify the published theme ID is still the original, and report the draft name and verified preview link in the Internal Note. Attach the reviewed videos to the same note. Leave the draft available for review.
 
 For the staging route, use the configured primary origin or an exact entry in staging.storefrontOrigins.
 
@@ -58,20 +107,15 @@ For the staging route:
 
 ## Video evidence for Help Scout
 
-For app-setting guidance, capture the current approved editor with Chrome DevTools MCP, crop to the relevant control, and draw a visible box around it on a copy of the image. Capture the preview separately when useful. Remove shop and customer identifiers, admin chrome, and private data before attaching images to the existing Internal Note through an authorized attachment mechanism. Use restricted internal sharing if a link is necessary. Keep video evidence requirements for a requested fix or runtime reproduction.
+For app-setting guidance, capture the current approved editor with Chrome DevTools MCP, crop to the relevant control, and draw a visible box around it on a copy of the image. Capture the preview separately when useful. Remove shop and customer identifiers, admin chrome, and private data before attaching images to the existing Internal Note. Keep video evidence requirements for a requested fix or runtime reproduction.
 
-Record a before video by default for every confirmed browser reproduction. Start capture before replaying the steps that expose the symptom. If the initial reproduction was exploratory and unrecorded, replay it on a clean baseline before changing anything. For every verified candidate or applied fix, record an after video replaying the same shopper actions and showing the corrected result. For a CS Dashboard fix, record the storefront after verifying the saved setting. If only a browser-local candidate is authorized, still record the comparison and label it as a browser test. Attach the verified links to the same Internal Note using plain Vietnamese labels. Report separately if the fix has not been applied to the live shop.
+Record a before video by default for every confirmed browser reproduction. Start capture before replaying the steps that expose the symptom. If the initial reproduction was exploratory and unrecorded, replay it on a clean baseline before changing anything. For every verified candidate or applied fix, record an after video replaying the same shopper actions and showing the corrected result. For a CS Dashboard fix, record the storefront after verifying the saved setting. If only a browser-local candidate is authorized, still record the comparison and label it as a browser test. Report separately if the fix has not been applied to the live shop.
 
 1. Allocate separate private MP4 paths for baseline reproduction and patched verification. The coordinator starts Chrome DevTools MCP screencast on the owned verification page before the interaction begins. Confirm the authorized target and its identity, such as staging origin and marker, local development app and revision, frontend asset served by Local Overrides, or the saved CS Dashboard setting. Keep credentials and private admin data outside the capture.
 2. Load the bundled `benny/scripts/agent-pointer.mjs` helper. Pass the source of its exported `agentPointer` function, without the export declaration, as the function for MCP `evaluate_script`. For each recorded click, call `agentPointer("press", {selector})` with a unique visible selector for the same control, or pass its verified viewport coordinates as `{x,y}`. Then use the normal MCP click on the snapshot UID. The purple Agent marker follows only positions passed by the coordinator. It uses no physical mouse events and cannot receive clicks. Refresh its position before the next action. Never alter the application or use the marker to simulate clicks.
 3. Stop each screencast and clear the marker on the owned page, including after a failed journey if the MCP connection remains available. Verify the resulting video has a video stream and nonzero duration. Review for secrets and customer data. Keep the recording and its runtime proof together. Label the before and after videos with the verification environment.
-4. Once reproduction is confirmed, upload the baseline via the local Google Drive MCP `uploadFile` tool with the absolute MP4 path and the configured `repro-helpscout` folder ID. If no ID was provided, use Drive MCP search for an exact, unique folder named `repro-helpscout` directly under My Drive and pass its ID. If absent or ambiguous, report the upload blocker. Confirm the resulting file is in that folder. For each Benny evidence video, default to Anyone with the link / Viewer (type anyone, role reader, allowFileDiscovery false). Set and verify the permission on the video itself before adding its link to Help Scout or deleting the local MP4. Use narrower sharing when explicitly requested. Review the clip for credentials, customer data, and private admin surfaces before sharing. If sanitization, sharing, or verification fails, report the blocker and retain the local file. Return the baseline link to the intake coordinator immediately so it can update its existing Help Scout note. For a fix run, repeat for the verified patched clip and keep both links in subsequent reports. For an evidence-only run, publish the confirmed baseline only. If capture fails, report it to the coordinator. For a Drive connection, upload, or permission failure, deliver the available reviewed files using the Help Scout fallback below before marking delivery blocked.
-
-### Help Scout attachment fallback
-
-1. Collect only the reviewed MP4s without verified Drive links. Keep private or customer data out of the clips. Help Scout documents a 10 MB per-file limit. If necessary, encode a smaller copy and inspect it for readability and complete evidence before attaching. Retain the original until delivery is verified.
-2. Through Chrome DevTools MCP, open the exact Help Scout conversation from the acknowledged receipt. Confirm the visible ticket number and existing receipt-owned note. Search for a prior attachment note for this run before creating one. Keep any existing user draft intact. Open the Internal Note composer, use the Attachment control in the Insert menu, and call upload_file with filePaths pointing to the reviewed MP4s in an allowed workspace root. Confirm the filenames appear in the composer and verify the action says Add Note. Preserve the current ticket status.
-3. Add one Internal Note with a short Vietnamese caption and before/after labels. Re-read the posted note, confirm both expected attachment names or the subset being delivered and verify attachment links exist. If submission is uncertain, inspect the thread before retrying. Update the existing receipt-owned outcome with the verified evidence note reference and any remaining Drive URLs. Do not send a reply. Delete local video copies only after their attachments and outcome reference are verified. If Help Scout rejects a file or access fails, retain it and report the specific failure.
+4. Once reproduction is confirmed, name the reviewed baseline video, for example `truoc-sua.mp4`, and attach it to the receipt-owned Internal Note with `node <intake-helper> attach KEY <absolute-file-path>`. Attach the verified after video as `sau-sua.mp4` in a separate call when it is ready. For app-setting guidance, the same command accepts reviewed PNG and JPEG screenshots. Use a distinct filename for each recording or revision.
+5. Each file must be under 10 MB. If necessary, encode a smaller copy and inspect its readability and completeness before attaching. The helper verifies each attachment on the existing note. Retain local files and record the specific failure if attachment or verification fails. If a submission times out, check the existing note before retrying. Report verified attachments by filename in the Internal Note.
 If the configured Shopify staging origin redirects to `/password`, run `node <benny-scripts>/sign-in-cs-dashboard.mjs staging <staging.origin>` using the absolute script path from the active Benny installation. Pass only the exact origin from the selected workspace-owned configuration. The helper reads `HSTACK_STAGING_ORIGIN` and `HSTACK_STAGING_PASSWORD` from the runner environment. After success, reopen the staging target through Chrome DevTools MCP and verify the configured marker before continuing. For a merchant theme preview, use the merchant-specific access flow.
 ### Run-owned Chrome tabs
 

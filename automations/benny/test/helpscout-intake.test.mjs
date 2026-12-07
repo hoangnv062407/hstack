@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, truncate, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
-import { createClient, createDispatcher, dispatchAndVerify, intake, resolveAppRoute, resume, update, updateStage, watch } from '../scripts/helpscout-intake.mjs';
+import { attachEvidence, createClient, createDispatcher, dispatchAndVerify, intake, resolveAppRoute, resume, sendCompletionMention, update, updateStage, watch } from '../scripts/helpscout-intake.mjs';
 
 test('acknowledges one authorized note, resumes its full history and updates only the receipt-owned note', async () => {
   const since = '2026-11-20T00:00:00Z';
@@ -77,11 +77,15 @@ test('acknowledges one authorized note, resumes its full history and updates onl
     status: 'done', summary: 'Đã xác minh <staging>.',
     sections: { verification: 'Draft preview\r\n1 widget', issue: 'Widget <missing>' },
     links: [{ url: 'https://github.com/example/app/pull/123', label: 'PR <123>', detail: 'Draft & verified' },
-      'https://example.test/repro.mp4']
+      'https://example.test/repro.mp4',
+      { url: 'https://admin.shopify.com/store/example/orders/123', label: 'Đơn #123 trên Shopify Admin',
+        detail: 'Cần quyền truy cập shop' }]
   });
   assert.match(history.at(-1).body, /&lt;staging&gt;.*pull\/123.*repro\.mp4/);
   assert.match(history.at(-1).body, /<strong>Vấn đề<\/strong><br>Widget &lt;missing&gt;.*<strong>Xác minh<\/strong><br>Draft preview<br>1 widget/);
   assert.match(history.at(-1).body, /<strong>Liên kết<\/strong>.*>PR &lt;123&gt;<\/a> · Draft &amp; verified/);
+  assert.match(history.at(-1).body, /orders\/123">Đơn #123 trên Shopify Admin<\/a>/);
+  assert.doesNotMatch(history.at(-1).body, /Cần quyền truy cập shop/);
   assert.deepEqual(await dispatchAndVerify(api, config, claim, async () => {}), {
     status: 'done', runnerError: undefined
   });
@@ -99,6 +103,75 @@ test('acknowledges one authorized note, resumes its full history and updates onl
   await assert.rejects(update(api, config, claim.key, { status: 'running', summary: 'Rejected' }), /Owned note/);
   assert.deepEqual(mutations.map(([method]) => method), ['POST', 'PATCH', 'PATCH', 'PATCH', 'PATCH', 'PATCH', 'PATCH', 'PATCH']);
   assert.equal(tokenRequests, 1);
+});
+
+test('attaches evidence only to the verified intake note and checks the uploaded file', async () => {
+  const stateDir = await mkdtemp(join(tmpdir(), 'hstack-helpscout-test-'));
+  const config = { mailbox: 4, stateDir };
+  const key = '10-22';
+  const note = { id: 88, type: 'note', body: 'Hstack · 10-22 · Đang xử lý.', _embedded: { attachments: [] } };
+  await writeFile(join(stateDir, key + '.json'), JSON.stringify({ conversation: '10', mailbox: '4', ownNote: '88' }));
+  const path = join(stateDir, 'truoc-sua.mp4');
+  const clip = Buffer.from('fixture video');
+  await writeFile(path, clip);
+  let uploads = 0;
+  const api = async (url, method = 'GET', payload) => {
+    if (method === 'GET' && url === 'conversations/10') return Response.json({ id: 10, mailboxId: 4 });
+    if (method === 'GET') {
+      assert.equal(new URL(url).pathname, '/v2/conversations/10/threads');
+      return Response.json({ _embedded: { threads: [note] } });
+    }
+    assert.equal(method, 'POST');
+    assert.equal(url, 'conversations/10/threads/88/attachments');
+    assert.deepEqual(payload, { fileName: 'truoc-sua.mp4', mimeType: 'video/mp4', data: clip.toString('base64') });
+    uploads += 1;
+    note._embedded.attachments.push({ id: 52, filename: payload.fileName, mimeType: payload.mimeType,
+      size: clip.length, state: 'valid' });
+    return new Response(null, { status: 201 });
+  };
+  const expected = { key, fileName: 'truoc-sua.mp4', attachmentId: '52' };
+  assert.deepEqual(await attachEvidence(api, config, key, path), expected);
+  assert.deepEqual(await attachEvidence(api, config, key, path), expected);
+  note._embedded.attachments[0].state = 'virus';
+  await assert.rejects(attachEvidence(api, config, key, path), /could not verify/);
+  await truncate(path, 10_000_000);
+  await assert.rejects(attachEvidence(api, config, key, path), /under 10 MB/);
+  note.body = 'Different note';
+  await assert.rejects(attachEvidence(api, config, key, path), /Owned note could not be verified/);
+  assert.equal(uploads, 1);
+});
+
+test('sends one API mention to the requesting note author after completion', async () => {
+  const stateDir = await mkdtemp(join(tmpdir(), 'hstack-helpscout-test-'));
+  const config = { mailbox: 4, stateDir };
+  const key = '10-22';
+  await writeFile(join(stateDir, key + '.json'), JSON.stringify({
+    conversation: '10', mailbox: '4', ownNote: '88', originalSource: '21', previousKey: '10-21'
+  }));
+  const requester = { id: 22, type: 'note', body: '[continue]', createdBy: { id: 5, type: 'user' } };
+  const outcome = { id: 88, type: 'note', body: 'Hstack · 10-22 · Bị chặn. Đang đợi.' };
+  const history = [outcome, requester, { id: 21, type: 'note', body: '[hstack]', createdBy: { id: 6, type: 'user' } }];
+  const writes = [];
+  const api = async (url, method = 'GET', payload) => {
+    if (url === 'conversations/10') return Response.json({ id: 10, mailboxId: 4 });
+    if (url === 'https://api.helpscout.net/v2/conversations/10/threads') {
+      return Response.json({ _embedded: { threads: history } });
+    }
+    if (url === 'users/5') return Response.json({ id: 5, mention: 'support-operator' });
+    assert.equal(method, 'POST');
+    assert.equal(url, 'conversations/10/notes');
+    writes.push(payload);
+    history.unshift({ id: 89, type: 'note', body: `<p>${payload.text}</p>` });
+    return new Response(null, { status: 201, headers: { 'Resource-ID': '89' } });
+  };
+  assert.deepEqual(await sendCompletionMention(api, config, key), { key, status: 'skipped' });
+  outcome.body = 'Hstack · 10-22 · Đã hoàn thành. Đã xác minh.';
+  requester.body = '[continue] [silent]';
+  assert.deepEqual(await sendCompletionMention(api, config, key), { key, status: 'skipped' });
+  requester.body = '[continue]';
+  assert.deepEqual(await sendCompletionMention(api, config, key), { key, status: 'sent', noteId: '89' });
+  assert.deepEqual(await sendCompletionMention(api, config, key), { key, status: 'already_sent', noteId: '89' });
+  assert.deepEqual(writes, [{ text: '@support-operator Hstack · 10-22 · Thông báo hoàn thành.' }]);
 });
 
 test('answers authorized ticket queries once without dispatching Claude', async () => {

@@ -78,7 +78,7 @@ Benny ghi rõ công đoạn và việc đang làm, ví dụ **“Đang xử lý.
 
 ## Nhận ping khi xong
 
-Benny mặc định lưu kết quả rồi dùng trình chọn @mention của Help Scout để ping tài khoản đã gửi yêu cầu khi lượt đạt **Đã hoàn thành**. Với `[continue]`, người nhận là người viết note tiếp tục. Các lượt **Bị chặn**, **Gặp lỗi** hoặc **Đã dừng** cập nhật note trạng thái. Nếu Benny không xác định được tài khoản trong trình chọn hoặc không thể gửi mention, xem lý do trong note kết quả.
+Benny mặc định lưu kết quả rồi dùng Help Scout Inbox API để ping người gửi yêu cầu khi lượt đạt **Đã hoàn thành**. Benny lấy `mention` handle của tài khoản và dùng `@handle` trong ghi chú nội bộ. Với `[continue]`, người nhận là người viết note tiếp tục. Các lượt **Bị chặn**, **Gặp lỗi** hoặc **Đã dừng** cập nhật note trạng thái. Nếu tra cứu handle hoặc gửi mention gặp lỗi, xem lý do trong note kết quả.
 
 Để tắt ping cho một lượt, dùng `[silent]`. Ví dụ:
 

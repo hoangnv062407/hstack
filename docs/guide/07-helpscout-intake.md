@@ -45,6 +45,8 @@ Benny đọc `%LOCALAPPDATA%/hstack-helpscout/shop-test-accounts.json` khi chọ
 
 Dùng tùy chọn `--env-file` của Node.js để nạp `watch.env`. Để quét một lượt, chạy `node automations/benny/scripts/helpscout-intake.mjs intake` từ thư mục gốc của hstack. Trong gói đã cài đặt, chương trình nằm tại `benny/scripts/helpscout-intake.mjs` bên dưới thư mục tài liệu của môi trường chạy agent.
 
+Benny dùng `node <intake-helper> attach KEY <đường-dẫn-tuyệt-đối>` để đính kèm từng video MP4 hoặc ảnh PNG/JPEG đã duyệt vào ghi chú nội bộ của lượt xử lý. Mỗi file phải dưới 10 MB. Lệnh đọc lại ghi chú để xác minh tệp đính kèm.
+
 Với mailbox nhiều app, khai báo bảng định tuyến theo dạng `{"app-id":"D:/workspace/app.benny.json"}`. ID dùng chữ thường, số và dấu gạch nối. Benny đối chiếu app đã chỉ định với nội dung ticket. Nếu không có ID hợp lệ, Benny dùng lệnh `route` để phân loại. Ticket thiếu thông tin hoặc có nhiều app khả dĩ dừng ở triage. Config cần qua preflight trước khi tái hiện trên staging.
 
 Mỗi lượt tiếp nhận xử lý một ghi chú và lưu bản ghi theo ID cuộc hội thoại và ID ghi chú kích hoạt. Agent điều phối đọc ticket, lược bỏ thông tin nhạy cảm trước khi bàn giao và cập nhật tiến độ hoặc kết quả trên ghi chú tiếp nhận. Tài khoản API cần quyền tạo và sửa ghi chú. Help Scout lưu lịch sử chỉnh sửa. API hỗ trợ tạo và cập nhật ghi chú đã đăng. Khi cần xóa ghi chú do agent tạo, yêu cầu agent điều phối thao tác trên giao diện Help Scout qua Chrome DevTools MCP. Agent sẽ đối chiếu bản ghi đã lưu với đúng ID ghi chú trước khi xóa.

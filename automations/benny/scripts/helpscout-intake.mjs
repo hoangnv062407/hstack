@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
 import { appendFile, mkdir, open, readFile, rename, unlink, writeFile } from 'node:fs/promises';
-import { isAbsolute, join } from 'node:path';
+import { basename, extname, isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { renderTicketQuery } from './ticket-queries.mjs';
 import { recordStage, stageLabels } from './token-usage.mjs';
@@ -291,6 +291,27 @@ export async function resume(api, config, key) {
   return { ...result, previousKey: receipt.previousKey, previousProgress: previous.body };
 }
 
+export async function sendCompletionMention(api, config, key) {
+  const { conversation, source, history, current, marker, receipt } = await ownedNote(api, config, key);
+  if (receipt.kind || !current.body.replace(/^<p>/i, '').startsWith(marker + 'Đã hoàn thành. ')) {
+    return { key, status: 'skipped' };
+  }
+  const requester = history.find(thread => String(thread.id) === source && thread.type === 'note');
+  if (requester?.createdBy?.type !== 'user') throw new Error('Completion mention recipient could not be verified.');
+  if (silent.test(noteText(requester))) return { key, status: 'skipped' };
+  const notice = marker + 'Thông báo hoàn thành.';
+  const existing = history.find(thread => thread.type === 'note' && noteText(thread).includes(notice));
+  if (existing) return { key, status: 'already_sent', noteId: id(existing.id) };
+
+  const userId = id(requester.createdBy.id);
+  const user = await (await api(`users/${userId}`)).json();
+  if (id(user.id) !== userId || typeof user.mention !== 'string' || !/^[\p{L}\p{N}_.-]+$/u.test(user.mention)) {
+    throw new Error('Help Scout did not return a usable mention handle for the requester.');
+  }
+  const response = await api(`conversations/${conversation}/notes`, 'POST', { text: `@${user.mention} ${notice}` });
+  return { key, status: 'sent', noteId: id(response.headers.get('Resource-ID')) };
+}
+
 export async function update(api, config, key, report) {
   const label = progressLabels.get(report.status);
   if (!label || typeof report.summary !== 'string' || !report.summary.trim() || report.summary.length > 1200) {
@@ -320,7 +341,8 @@ export async function update(api, config, key, report) {
   const body = value => escape(value.trim()).replace(/\r\n?|\n/g, '<br>');
   const items = links.map(link => {
     const { url, label, detail } = typeof link === 'string' ? { url: link, label: link } : link;
-    return `<br>• <a href="${escape(url)}">${escape(label.trim())}</a>${detail ? ' · ' + body(detail) : ''}`;
+    const showDetail = detail && new URL(url).hostname !== 'admin.shopify.com';
+    return `<br>• <a href="${escape(url)}">${escape(label.trim())}</a>${showDetail ? ' · ' + body(detail) : ''}`;
   });
   const value = marker + label + '. ' + body(report.summary) +
     Object.entries(sectionLabels).filter(([key]) => Object.hasOwn(sections, key))
@@ -344,6 +366,48 @@ export async function updateStage(api, config, key, phase, detail) {
   await recordEvent(config.stateDir, key, 'stage', stage);
   await update(api, config, key, { status: 'running', summary: `${stageLabels[phase]} · ${cleanDetail}` });
   return stage;
+}
+
+export async function attachEvidence(api, config, key, filePath) {
+  if (!filePath || !isAbsolute(filePath)) throw new Error('Provide the absolute path to a reviewed evidence file.');
+  const fileName = basename(filePath);
+  const mimeType = new Map([['.mp4', 'video/mp4'], ['.png', 'image/png'],
+    ['.jpg', 'image/jpeg'], ['.jpeg', 'image/jpeg']]).get(extname(fileName).toLowerCase());
+  if (!mimeType) throw new Error('Evidence must be an MP4, PNG, or JPEG file.');
+  const sizeLimit = 10_000_000;
+  const { conversation, ownNote, current } = await ownedNote(api, config, key);
+  const file = await open(filePath, 'r');
+  let data;
+  try {
+    const stats = await file.stat();
+    const { size } = stats;
+    if (!stats.isFile() || size === 0 || size >= sizeLimit) {
+      throw new Error('Evidence file must be a nonempty regular file under 10 MB.');
+    }
+    const buffer = Buffer.alloc(size + 1);
+    let offset = 0;
+    while (offset < buffer.length) {
+      const { bytesRead } = await file.read(buffer, offset, buffer.length - offset);
+      if (bytesRead === 0) break;
+      offset += bytesRead;
+    }
+    if (offset !== size) throw new Error('Evidence file changed while it was being read.');
+    data = buffer.subarray(0, size);
+  } finally {
+    await file.close();
+  }
+  const findAttachment = note => note._embedded?.attachments?.find(item => item.filename === fileName);
+  let attachment = findAttachment(current);
+  if (!attachment) {
+    await api(`conversations/${conversation}/threads/${ownNote}/attachments`, 'POST', {
+      fileName, mimeType, data: data.toString('base64')
+    });
+    attachment = findAttachment((await ownedNote(api, config, key)).current);
+  }
+  if (!attachment || attachment.state !== 'valid' || attachment.size !== data.length || attachment.mimeType !== mimeType) {
+    throw new Error('Help Scout could not verify the evidence attachment. Check the existing note before retrying.');
+  }
+  return { key, fileName, attachmentId: id(attachment.id) };
 }
 
 export async function dispatchAndVerify(api, config, claim, dispatch, signal) {
@@ -639,11 +703,13 @@ async function main([command, key, ...otherArgs]) {
   if (command === 'intake') result = await intake(api, config);
   else if (command === 'resume') result = await resume(api, config, key);
   else if (command === 'stage') result = await updateStage(api, config, key, otherArgs[0], otherArgs[1]);
+  else if (command === 'attach' && otherArgs.length === 1) result = await attachEvidence(api, config, key, otherArgs[0]);
+  else if (command === 'mention' && otherArgs.length === 0) result = await sendCompletionMention(api, config, key);
   else if (command === 'update') {
     const chunks = [];
     for await (const chunk of process.stdin) chunks.push(chunk);
     result = await update(api, config, key, JSON.parse(Buffer.concat(chunks).toString('utf8')));
-  } else throw new Error('Usage: helpscout-intake.mjs watch | intake | resume KEY | stage KEY PHASE DETAIL | update KEY (JSON on stdin) | route [APP_ID...]');
+  } else throw new Error('Usage: helpscout-intake.mjs watch | intake | resume KEY | stage KEY PHASE DETAIL | attach KEY FILE | mention KEY | update KEY (JSON on stdin) | route [APP_ID...]');
   console.log(JSON.stringify(result));
 }
 
