@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, truncate, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rename, truncate, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -141,7 +141,7 @@ test('attaches evidence only to the verified intake note and checks the uploaded
   assert.equal(uploads, 1);
 });
 
-test('sends one API mention to the requesting note author after completion', async () => {
+test('uploads reviewed evidence before the completion mention and handles delivery failures', async () => {
   const stateDir = await mkdtemp(join(tmpdir(), 'hstack-helpscout-test-'));
   const config = { mailbox: 4, stateDir };
   const key = '10-22';
@@ -149,15 +149,37 @@ test('sends one API mention to the requesting note author after completion', asy
     conversation: '10', mailbox: '4', ownNote: '88', originalSource: '21', previousKey: '10-21'
   }));
   const requester = { id: 22, type: 'note', body: '[continue]', createdBy: { id: 5, type: 'user' } };
-  const outcome = { id: 88, type: 'note', body: 'Hstack · 10-22 · Bị chặn. Đang đợi.' };
+  const outcome = { id: 88, type: 'note', body: 'Hstack · 10-22 · Bị chặn. Đang đợi.', _embedded: { attachments: [] } };
   const history = [outcome, requester, { id: 21, type: 'note', body: '[hstack]', createdBy: { id: 6, type: 'user' } }];
   const writes = [];
+  const directory = join(stateDir, 'runs', key, 'evidence');
+  await mkdir(join(directory, 'raw'), { recursive: true });
+  await writeFile(join(directory, 'truoc-sua.png'), 'reviewed image');
+  await writeFile(join(directory, 'raw', 'unreviewed.png'), 'private capture');
+  await writeFile(join(directory, '.hidden.png'), 'hidden capture');
+  await writeFile(join(directory, 'debug.txt'), 'not an attachment');
+  await writeFile(join(directory, 'sau-sua.mp4'), 'oversized clip');
+  await truncate(join(directory, 'sau-sua.mp4'), 10_000_000);
   const api = async (url, method = 'GET', payload) => {
     if (url === 'conversations/10') return Response.json({ id: 10, mailboxId: 4 });
     if (url === 'https://api.helpscout.net/v2/conversations/10/threads') {
       return Response.json({ _embedded: { threads: history } });
     }
     if (url === 'users/5') return Response.json({ id: 5, mention: 'support-operator' });
+    if (url === 'conversations/10/threads/88/attachments') {
+      assert.equal(method, 'POST');
+      assert.equal(payload.fileName, 'truoc-sua.png');
+      writes.push('attachment');
+      outcome._embedded.attachments.push({ id: 52, filename: payload.fileName, mimeType: payload.mimeType,
+        size: Buffer.from(payload.data, 'base64').length, state: 'valid' });
+      return new Response(null, { status: 201 });
+    }
+    if (url === 'conversations/10/threads/88') {
+      assert.equal(method, 'PATCH');
+      outcome.body = payload.value;
+      writes.push('delivery blocker');
+      return new Response(null, { status: 204 });
+    }
     assert.equal(method, 'POST');
     assert.equal(url, 'conversations/10/notes');
     writes.push(payload);
@@ -165,13 +187,23 @@ test('sends one API mention to the requesting note author after completion', asy
     return new Response(null, { status: 201, headers: { 'Resource-ID': '89' } });
   };
   assert.deepEqual(await sendCompletionMention(api, config, key), { key, status: 'skipped' });
-  outcome.body = 'Hstack · 10-22 · Đã hoàn thành. Đã xác minh.';
+  const finished = 'Hstack · 10-22 · Đã hoàn thành. Đã xác minh.<br><br><strong>Nguyên nhân</strong><br>Kết quả kỹ thuật.';
+  outcome.body = finished;
   requester.body = '[continue] [silent]';
   assert.deepEqual(await sendCompletionMention(api, config, key), { key, status: 'skipped' });
   requester.body = '[continue]';
-  assert.deepEqual(await sendCompletionMention(api, config, key), { key, status: 'sent', noteId: '89' });
+  assert.deepEqual(await dispatchAndVerify(api, config, { key }, async () => {}), {
+    status: 'blocked', runnerError: undefined
+  });
+  assert.match(outcome.body, /Bị chặn.*Kết quả kỹ thuật.*sau-sua\.mp4.*dưới 10 MB/);
+  assert.deepEqual(writes, ['attachment', 'delivery blocker']);
+  await rename(join(directory, 'sau-sua.mp4'), join(directory, 'raw', 'sau-sua.mp4'));
+  outcome.body = finished;
+  assert.deepEqual(await dispatchAndVerify(api, config, { key }, async () => {}), {
+    status: 'done', runnerError: undefined
+  });
   assert.deepEqual(await sendCompletionMention(api, config, key), { key, status: 'already_sent', noteId: '89' });
-  assert.deepEqual(writes, [{ text: '@support-operator Hstack · 10-22 · Thông báo hoàn thành.' }]);
+  assert.deepEqual(writes, ['attachment', 'delivery blocker', { text: '@support-operator Hstack · 10-22 · Thông báo hoàn thành.' }]);
 });
 
 test('answers authorized ticket queries once without dispatching Claude', async () => {
@@ -306,12 +338,15 @@ test('watch overlaps independent projects and drains each project in order', { t
     onProgress: (key, report) => queueNotes.push([key, report]),
     onRateLimit: () => assert.fail('Unexpected rate limit'),
     onError: error => { controller.abort(); throw error; },
-    onClaim: async ({ key, app }) => {
+    onClaim: async ({ key, app }, runSignal) => {
       events.push(`start ${key} ${app}`);
       if (key === '10-22') await alpha.promise;
-      if (key === '13-22') alpha.resolve();
+      if (key === '13-22') {
+        controller.abort();
+        alpha.resolve();
+      }
+      assert.equal(runSignal.aborted, false);
       events.push(`end ${key}`);
-      if (key === '12-22') controller.abort();
     }
   });
   assert.deepEqual(events, [
@@ -390,25 +425,165 @@ test('stop releases the queue and continue reuses the previous request in a fres
   assert.deepEqual(runs, ['10-22', '11-23', '10-25']);
 });
 
+test('runs [verify] immediately without waiting for or blocking the queue', async () => {
+  const since = '2026-11-20T00:00:00Z';
+  const stateDir = await mkdtemp(join(tmpdir(), 'hstack-helpscout-verify-'));
+  const config = { mailbox: 4, stateDir, since, operatorIds: [5] };
+  const routes = { cart: 'D:/Agapi/benny-config/cart-drawer.json' };
+  const history = new Map([
+    ['10', [{ id: 22, type: 'note', body: '[hstack] [cart] fix 1', createdBy: { type: 'user', id: 5 }, createdAt: since }]],
+    ['11', [{ id: 23, type: 'note', body: '[hstack] [cart] fix 2', createdBy: { type: 'user', id: 5 }, createdAt: since }]]
+  ]);
+  const api = createClient({ HELPSCOUT_ACCESS_TOKEN: 'fixture-token' }, async (url, { method, body }) => {
+    const route = url.pathname;
+    if (route === '/v2/conversations') {
+      return Response.json({ _embedded: { conversations: [...history.keys()].map(id => ({ id: Number(id), number: Number(id), mailboxId: 4 })) } });
+    }
+    const conv = route.match(/^\/v2\/conversations\/(\d+)/)?.[1];
+    if (route === `/v2/conversations/${conv}`) return Response.json({ id: Number(conv), number: Number(conv), mailboxId: 4 });
+    if (route === `/v2/conversations/${conv}/threads`) return Response.json({ _embedded: { threads: history.get(conv) } });
+    if (method === 'POST') {
+      const id = 100 + history.get(conv).length;
+      history.get(conv).push({ id, type: 'note', body: JSON.parse(body).text });
+      return new Response(null, { status: 201, headers: { 'Resource-ID': String(id) } });
+    }
+    return new Response(null, { status: 204 });
+  });
+
+  const controller = new AbortController();
+  const started = [];
+  const gates = new Map();
+  let addedVerify = false;
+  let releasedFix1 = false;
+  await watch(api, config, {
+    signal: controller.signal, intervalMs: 10, routes,
+    onClaim: async claim => {
+      started.push(claim);
+      if (claim.key === '10-22' && !addedVerify) {
+        addedVerify = true;
+        history.set('12', [{ id: 24, type: 'note', body: '[verify] [cart] PR #33 merged', createdBy: { type: 'user', id: 5 }, createdAt: since }]);
+      }
+      if (claim.key === '12-24' && !releasedFix1) {
+        releasedFix1 = true;
+        gates.get('10-22').resolve();
+      }
+      await new Promise(resolve => {
+        gates.set(claim.key, { resolve });
+        if (claim.key === '11-23') {
+          resolve();
+          gates.get('12-24')?.resolve();
+          controller.abort();
+        }
+      });
+    }
+  });
+  assert.deepEqual(started.map(c => c.key), ['10-22', '12-24', '11-23']);
+  assert.equal(started[1].mode, 'verify');
+  assert.equal(started[1].app, 'cart');
+});
+
+test('respects external active jobs from a draining watcher and skips commands on externally-owned tickets', async () => {
+  const since = '2026-11-20T00:00:00Z';
+  const stateDir = await mkdtemp(join(tmpdir(), 'hstack-helpscout-handoff-'));
+  const config = { mailbox: 4, stateDir, since, operatorIds: [5] };
+  const routes = { cart: 'D:/Agapi/benny-config/cart-drawer.json', beta: 'D:/Agapi/benny-config/bogo-plus.json' };
+  await mkdir(join(stateDir, 'active-jobs'), { recursive: true });
+  const externalMarker = join(stateDir, 'active-jobs', '10-22.json');
+  await writeFile(externalMarker, JSON.stringify({
+    key: '10-22', app: 'cart', mode: null, project: routes.cart,
+    ticket: '10', number: 10, pid: process.pid, startedAt: Date.now()
+  }));
+  const history = new Map([
+    ['10', [{ id: 25, type: 'note', body: '[stop]', createdBy: { type: 'user', id: 5 }, createdAt: since }]],
+    ['11', [{ id: 26, type: 'note', body: '[hstack] [cart] queued behind external', createdBy: { type: 'user', id: 5 }, createdAt: since }]],
+    ['12', [{ id: 27, type: 'note', body: '[verify] [cart] immediate verify', createdBy: { type: 'user', id: 5 }, createdAt: since }]],
+    ['13', [{ id: 28, type: 'note', body: '[hstack] [beta] different project', createdBy: { type: 'user', id: 5 }, createdAt: since }]]
+  ]);
+  const api = createClient({ HELPSCOUT_ACCESS_TOKEN: 'fixture-token' }, async (url, { method, body }) => {
+    const route = url.pathname;
+    if (route === '/v2/conversations') {
+      return Response.json({ _embedded: { conversations: [...history.keys()].map(id => ({ id: Number(id), number: Number(id), mailboxId: 4 })) } });
+    }
+    const conv = route.match(/^\/v2\/conversations\/(\d+)/)?.[1];
+    if (route === `/v2/conversations/${conv}`) return Response.json({ id: Number(conv), number: Number(conv), mailboxId: 4 });
+    if (route === `/v2/conversations/${conv}/threads`) return Response.json({ _embedded: { threads: history.get(conv) } });
+    if (method === 'POST') {
+      const id = 100 + history.get(conv).length;
+      history.get(conv).push({ id, type: 'note', body: JSON.parse(body).text });
+      return new Response(null, { status: 201, headers: { 'Resource-ID': String(id) } });
+    }
+    return new Response(null, { status: 204 });
+  });
+
+  const controller = new AbortController();
+  const started = [];
+  await watch(api, config, {
+    signal: controller.signal, intervalMs: 10, routes, ownerPid: process.pid + 1,
+    onClaim: async claim => {
+      started.push(claim.key);
+      if (started.length === 2 && !started.includes('11-26')) {
+        assert.equal(history.get('10').length, 1);
+        await unlink(externalMarker);
+      }
+      if (claim.key === '11-26') controller.abort();
+    }
+  });
+  assert.deepEqual(started, ['12-27', '13-28', '11-26']);
+});
+
 test('dispatches the acknowledged key to a runner in the configured workspace', async () => {
   const cwd = await mkdtemp(join(tmpdir(), 'hstack-benny-runner-'));
   const env = {
     ...process.env,
     HSTACK_BENNY_WORKSPACE: cwd,
+    HSTACK_HELPSCOUT_STATE_DIR: join(cwd, 'state'),
     HSTACK_BENNY_CONFIGURATION: join(cwd, 'benny.json'),
     HSTACK_BENNY_RUNNER: process.execPath,
     HSTACK_BENNY_RUNNER_ARGS: JSON.stringify([
-      '-e', 'require("node:fs").writeFileSync("prompt.txt", process.argv[1]);'
+      '-e',
+      'const fs = require("node:fs"); fs.writeFileSync("prompt.txt", process.argv[1]); fs.writeFileSync("run-dirs.json", JSON.stringify({ runDir: process.env.HSTACK_BENNY_RUN_DIR, logDir: process.env.HSTACK_BENNY_LOG_DIR, rawDir: process.env.HSTACK_BENNY_RAW_DIR, evidenceDir: process.env.HSTACK_BENNY_EVIDENCE_DIR, tmpDir: process.env.HSTACK_BENNY_TMP_DIR }));'
     ])
   };
   await createDispatcher(env)({ key: '10-22' });
   assert.match(await readFile(join(cwd, 'prompt.txt'), 'utf8'), /hstack-helpscout-intake.*10-22/);
+  const runDir = join(cwd, 'state', 'runs', '10-22');
+  assert.deepEqual(JSON.parse(await readFile(join(cwd, 'run-dirs.json'), 'utf8')), {
+    runDir,
+    logDir: join(runDir, 'logs'),
+    rawDir: join(runDir, 'raw'),
+    evidenceDir: join(runDir, 'evidence'),
+    tmpDir: join(runDir, 'tmp'),
+  });
+  const defaultLog = await readFile(join(runDir, 'runner.log'), 'utf8');
+  assert.match(defaultLog, /Runner started for 10-22/);
+  assert.match(defaultLog, /Runner ended/);
+  env.HSTACK_BENNY_RUNS_DIR = join(cwd, 'custom-runs');
+  await createDispatcher(env)({ key: '10-22' });
+  const customRunDir = join(cwd, 'custom-runs', '10-22');
+  assert.deepEqual(JSON.parse(await readFile(join(cwd, 'run-dirs.json'), 'utf8')), {
+    runDir: customRunDir,
+    logDir: join(customRunDir, 'logs'),
+    rawDir: join(customRunDir, 'raw'),
+    evidenceDir: join(customRunDir, 'evidence'),
+    tmpDir: join(customRunDir, 'tmp'),
+  });
+  assert.match(await readFile(join(customRunDir, 'runner.log'), 'utf8'), /Runner started for 10-22/);
+  delete env.HSTACK_BENNY_RUNS_DIR;
   const config = env.HSTACK_BENNY_CONFIGURATION;
   delete env.HSTACK_BENNY_CONFIGURATION;
   env.HSTACK_BENNY_APP_ROUTES = join(cwd, 'routes.json');
   await writeFile(env.HSTACK_BENNY_APP_ROUTES, JSON.stringify({ labels: config, cart: join(cwd, 'cart.json') }));
   await createDispatcher(env)({ key: '10-22' });
   assert.match(await readFile(join(cwd, 'prompt.txt'), 'utf8'), /10-22.*resolve it with the route helper/);
+  env.HSTACK_BENNY_RUNNER_ARGS = JSON.stringify([
+    '-e',
+    'const fs = require("node:fs"); fs.writeFileSync("verify-prompt.txt", process.argv[1]); fs.writeFileSync("verify-mode.txt", process.env.HSTACK_BENNY_MODE ?? "");'
+  ]);
+  await createDispatcher(env)({ key: '10-22', app: 'cart', mode: 'verify' });
+  const verifyPrompt = await readFile(join(cwd, 'verify-prompt.txt'), 'utf8');
+  assert.match(verifyPrompt, /verification-only request 10-22/);
+  assert.match(verifyPrompt, /do NOT edit source code/);
+  assert.equal(await readFile(join(cwd, 'verify-mode.txt'), 'utf8'), 'verify');
   assert.deepEqual(await resolveAppRoute(env.HSTACK_BENNY_APP_ROUTES, ['labels']), { app: 'labels', configuration: config });
   for (const candidates of [[], ['unknown'], ['labels', 'cart'], ['labels', 'unknown']]) {
     assert.equal(await resolveAppRoute(env.HSTACK_BENNY_APP_ROUTES, candidates), null);
@@ -445,4 +620,154 @@ test('cancels a real runner process and waits for its exit', { timeout: 10000 },
     await done;
   }
   assert.match(await readFile(join(cwd, '10-22.log'), 'utf8'), /Runner ended/);
+});
+
+test('polls active-job tickets even when modifiedSince listing returns empty', { timeout: 5000 }, async () => {
+  const since = '2026-11-20T00:00:00Z';
+  const stateDir = await mkdtemp(join(tmpdir(), 'hstack-helpscout-test-'));
+  const controller = new AbortController();
+  const note = (id, body) => ({ id, body, type: 'note', createdAt: since, createdBy: { type: 'user', id: 5 } });
+  const threads = [note(22, '[hstack] [alpha] repro')];
+  let listCount = 0;
+  let nextId = 90;
+  const claimDone = Promise.withResolvers();
+  const api = createClient({ HELPSCOUT_ACCESS_TOKEN: 'fixture-token' }, async (url, { method, body }) => {
+    if (url.pathname === '/v2/conversations') {
+      listCount++;
+      return Response.json({
+        _embedded: { conversations: listCount === 1 ? [{ id: 10, number: 110, mailboxId: 4 }] : [] }
+      });
+    }
+    const [, , , , resource] = url.pathname.split('/');
+    if (method === 'POST') {
+      const id = nextId++;
+      const text = JSON.parse(body).text;
+      threads.push({ id, type: 'note', body: text });
+      if (/Tiến độ Benny/.test(text)) {
+        claimDone.resolve();
+        controller.abort();
+      }
+      return new Response(null, { status: 201, headers: { 'Resource-ID': String(id) } });
+    }
+    if (resource === 'threads') return Response.json({ _embedded: { threads } });
+    return Response.json({ id: 10, number: 110, mailboxId: 4 });
+  });
+  await watch(api, { mailbox: 4, since, operatorIds: [5], stateDir }, {
+    signal: controller.signal,
+    intervalMs: 5,
+    routes: { alpha: join(stateDir, 'alpha.json') },
+    onRateLimit: () => assert.fail('Unexpected rate limit'),
+    onError: error => { controller.abort(); throw error; },
+    onClaim: async () => {
+      threads.push(note(23, '[status]'));
+      await claimDone.promise;
+    }
+  });
+  assert.ok(listCount >= 2);
+  assert.ok(threads.some(thread => /Tiến độ Benny/.test(thread.body)));
+});
+
+test('answers status/usage/stop while draining and ignores new hstack claims', { timeout: 5000 }, async () => {
+  const since = '2026-11-20T00:00:00Z';
+  const stateDir = await mkdtemp(join(tmpdir(), 'hstack-helpscout-test-'));
+  const controller = new AbortController();
+  const drainController = new AbortController();
+  const note = (id, body) => ({ id, body, type: 'note', createdAt: since, createdBy: { type: 'user', id: 5 } });
+  const threads = [note(22, '[hstack] [alpha] repro')];
+  const claims = [];
+  let nextId = 90;
+  const api = createClient({ HELPSCOUT_ACCESS_TOKEN: 'fixture-token' }, async (url, { method, body }) => {
+    if (url.pathname === '/v2/conversations') {
+      return Response.json({ _embedded: { conversations: [{ id: 10, number: 110, mailboxId: 4 }] } });
+    }
+    const [, , , , resource] = url.pathname.split('/');
+    if (method === 'POST') {
+      const id = nextId++;
+      threads.push({ id, type: 'note', body: JSON.parse(body).text });
+      return new Response(null, { status: 201, headers: { 'Resource-ID': String(id) } });
+    }
+    if (resource === 'threads') return Response.json({ _embedded: { threads } });
+    return Response.json({ id: 10, number: 110, mailboxId: 4 });
+  });
+  await watch(api, { mailbox: 4, since, operatorIds: [5], stateDir, runsDir: stateDir, transcriptDir: stateDir }, {
+    signal: controller.signal,
+    drainSignal: drainController.signal,
+    intervalMs: 5,
+    routes: { alpha: join(stateDir, 'alpha.json') },
+    onRateLimit: () => assert.fail('Unexpected rate limit'),
+    onError: error => { controller.abort(); throw error; },
+    onClaim: async (claim, runSignal) => {
+      claims.push(claim.key);
+      drainController.abort();
+      threads.push(note(23, '[hstack] [alpha] new claim during drain'));
+      threads.push(note(24, '[usage]'));
+      await new Promise(resolve => setTimeout(resolve, 30));
+      if (!runSignal.aborted) threads.push(note(25, '[stop]'));
+      await new Promise(resolve => runSignal.addEventListener('abort', resolve, { once: true }));
+    }
+  });
+  assert.deepEqual(claims, ['10-22']);
+  assert.ok(threads.some(thread => /10-24/.test(thread.body)));
+  assert.ok(threads.some(thread => /Đã yêu cầu dừng/.test(thread.body)));
+});
+
+test('promotes finalizing note to Đã hoàn thành only after attaching evidence', async () => {
+  const stateDir = await mkdtemp(join(tmpdir(), 'hstack-helpscout-test-'));
+  const runsDir = await mkdtemp(join(tmpdir(), 'hstack-helpscout-runs-'));
+  const key = '10-22';
+  const evidenceDir = join(runsDir, key, 'evidence');
+  await mkdir(evidenceDir, { recursive: true });
+  await writeFile(join(evidenceDir, 'proof.png'), 'png');
+  await writeFile(join(stateDir, key + '.json'), JSON.stringify({ conversation: '10', mailbox: '4', ownNote: '82' }));
+  const outcome = { id: 82, type: 'note', body: 'Hstack · 10-22 · Đang xử lý. Chuẩn bị.', _embedded: { attachments: [] } };
+  const bodySnapshots = [];
+  const api = createClient({ HELPSCOUT_ACCESS_TOKEN: 'fixture-token' }, async (url, { method, body }) => {
+    if (method === 'PATCH') {
+      outcome.body = JSON.parse(body).value;
+      bodySnapshots.push(outcome.body);
+      return new Response(null, { status: 204 });
+    }
+    if (method === 'POST' && url.pathname.endsWith('/attachments')) {
+      const payload = JSON.parse(body);
+      outcome._embedded.attachments.push({
+        id: 52, filename: payload.fileName, mimeType: payload.mimeType,
+        size: Buffer.from(payload.data, 'base64').length, state: 'valid'
+      });
+      return new Response(null, { status: 201 });
+    }
+    if (method === 'POST' && url.pathname.endsWith('/notes')) return new Response(null, { status: 201, headers: { 'Resource-ID': '89' } });
+    if (url.pathname === '/v2/conversations/10/threads') return Response.json({ _embedded: { threads: [outcome] } });
+    return Response.json({ id: 10, number: 110, mailboxId: 4 });
+  });
+  const config = { mailbox: 4, stateDir, runsDir, since: '2026-11-20T00:00:00Z', operatorIds: [5] };
+  await update(api, { ...config, pendingEvidence: true }, key, { status: 'done', summary: 'Đã xác minh.' });
+  assert.match(outcome.body, /^Hstack · 10-22 · Đang hoàn tất \(chờ đính kèm bằng chứng\)\. Đã xác minh\.$/);
+  const result = await dispatchAndVerify(api, config, { key }, async () => {});
+  assert.equal(result.status, 'done');
+  assert.match(outcome.body, /^Hstack · 10-22 · Đã hoàn thành\. Đã xác minh\.$/);
+  assert.equal(bodySnapshots.length, 2);
+});
+
+test('staggers simultaneous runner spawns by HSTACK_BENNY_SPAWN_STAGGER_MS', async () => {
+  const workDir = await mkdtemp(join(tmpdir(), 'hstack-helpscout-stagger-'));
+  const configPath = join(workDir, 'benny.json');
+  await writeFile(configPath, '{}');
+  const dispatch = createDispatcher({
+    ...process.env,
+    HSTACK_BENNY_RUNNER: process.execPath,
+    HSTACK_BENNY_RUNNER_ARGS: JSON.stringify(['-e', 'console.log(Date.now())']),
+    HSTACK_BENNY_WORKSPACE: workDir,
+    HSTACK_BENNY_CONFIGURATION: configPath,
+    HSTACK_BENNY_SPAWN_STAGGER_MS: '120',
+  }, { logDir: workDir });
+  await Promise.all([
+    dispatch({ key: '10-1' }),
+    dispatch({ key: '10-2' }),
+  ]);
+  const log1 = await readFile(join(workDir, '10-1.log'), 'utf8');
+  const log2 = await readFile(join(workDir, '10-2.log'), 'utf8');
+  const ts1 = Number(log1.match(/\n(\d{13})\r?\n/)?.[1]);
+  const ts2 = Number(log2.match(/\n(\d{13})\r?\n/)?.[1]);
+  assert.ok(Number.isFinite(ts1) && Number.isFinite(ts2), 'expected runner timestamps');
+  assert.ok(Math.abs(ts2 - ts1) >= 90, `expected stagger >= 90ms, got ${Math.abs(ts2 - ts1)}ms`);
 });

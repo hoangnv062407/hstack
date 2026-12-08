@@ -265,7 +265,7 @@ function collect(release) {
 }
 
 function optionalJson(path) {
-  try { return JSON.parse(readFileSync(path, "utf8")); }
+  try { return JSON.parse(readFileSync(path, "utf8").replace(/^\uFEFF/, "")); }
   catch (error) { if (error.code === "ENOENT") return undefined; throw error; }
 }
 
@@ -288,7 +288,7 @@ function syncClaudeCode() {
     readFileSync(join(entry.installPath, claudeManifest)).equals(manifestBytes);
   if (matches(current)) {
     console.log("Claude Code already has HStack " + version + ".");
-    return;
+    return version;
   }
   for (const args of [
     ["plugin", "marketplace", "update", claudeMarketplace],
@@ -305,6 +305,21 @@ function syncClaudeCode() {
   }
   if (!matches(installed())) throw new Error("Claude Code did not install HStack " + version + ".");
   console.log("Claude Code will load HStack " + version + " in new sessions.");
+  return version;
+}
+
+function scheduleWatcherUpdate(version) {
+  if (process.platform !== "win32" || !process.env.LOCALAPPDATA || !version) return;
+  const runDir = join(process.env.LOCALAPPDATA, "hstack-helpscout");
+  const receipt = optionalJson(join(runDir, "watch-process.json"));
+  if (!receipt || receipt.Build === version) return;
+
+  const launcher = join(dist, "claude-code", "hstack", "benny", "scripts", "watch-helpscout.ps1");
+  const updater = spawnSync("powershell.exe", [
+    "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "RemoteSigned", "-File", launcher, "schedule"
+  ], { cwd: root, windowsHide: true, stdio: "inherit", timeout: 30000 });
+  if (updater.error) throw updater.error;
+  if (updater.status !== 0) throw new Error("Could not schedule the Benny watcher update.");
 }
 
 function verifyExistingDist() {
@@ -342,6 +357,21 @@ async function moveOutput(from, to) {
   }
 }
 
+function syncInPlace(files) {
+  const existing = new Set(walk(dist).map(path => portableRelative(dist, path)));
+  for (const [path, { bytes, executable }] of files) {
+    existing.delete(path);
+    const output = join(dist, path);
+    if (lstatSync(output, { throwIfNoEntry: false })?.isFile() && readFileSync(output).equals(bytes)) continue;
+    mkdirSync(dirname(output), { recursive: true });
+    writeFileSync(output, bytes);
+    if (executable && process.platform !== "win32") chmodSync(output, 0o755);
+  }
+  for (const stale of existing) {
+    rmSync(join(dist, stale), { force: true });
+  }
+}
+
 async function publish(files) {
   const previous = verifyExistingDist();
   const workspace = mkdtempSync(join(root, ".hstack-build-"));
@@ -355,7 +385,17 @@ async function publish(files) {
       writeFileSync(output, bytes);
       if (executable && process.platform !== "win32") chmodSync(output, 0o755);
     }
-    if (previous) await moveOutput(dist, backup);
+    if (previous) {
+      try {
+        await moveOutput(dist, backup);
+      } catch (error) {
+        if (process.platform === "win32" && ["EACCES", "EBUSY", "EPERM"].includes(error.code)) {
+          syncInPlace(files);
+          return;
+        }
+        throw error;
+      }
+    }
     try {
       await moveOutput(staging, dist);
     } catch (error) {
@@ -376,8 +416,8 @@ async function publish(files) {
 
 try {
   const args = process.argv.slice(2);
-  if (new Set(args).size !== args.length || args.some(arg => arg !== "--check" && arg !== "--release")) {
-    throw new Error("Usage: node scripts/build-harnesses.mjs [--check] [--release]");
+  if (new Set(args).size !== args.length || args.some(arg => !["--check", "--release", "--build-only"].includes(arg))) {
+    throw new Error("Usage: node scripts/build-harnesses.mjs [--check] [--release] [--build-only]");
   }
   const verify = args.includes("--check");
   const release = args.includes("--release");
@@ -385,7 +425,7 @@ try {
   if (verify) check(files);
   else await publish(files);
   console.log((verify ? "Verified" : "Built") + " " + skills.length + " skills across " + Object.keys(targets).join(", ") + ".");
-  if (!verify && !release) syncClaudeCode();
+  if (!verify && !release && !args.includes("--build-only")) scheduleWatcherUpdate(syncClaudeCode());
 } catch (error) {
   console.error(error.message);
   process.exitCode = 1;

@@ -26,7 +26,7 @@ function lastPhase(markers) {
   }
 }
 
-async function readRuns({ stateDir, conversation, mailbox, history, activeKeys }) {
+async function readRuns({ stateDir, runsDir, conversation, mailbox, history, activeKeys }) {
   const pattern = new RegExp(`^${conversation}-[1-9]\\d*\\.json$`);
   const notes = new Map(history.map(note => [String(note.id), note]));
   const files = (await readdir(stateDir)).filter(name => pattern.test(name));
@@ -39,10 +39,13 @@ async function readRuns({ stateDir, conversation, mailbox, history, activeKeys }
     const text = note?.type === 'note' && typeof note.body === 'string'
       ? note.body.replace(/^<p>/i, '') : '';
     const progress = text.startsWith(marker) ? text.slice(marker.length) : '';
-    const [log, markers] = await Promise.all([
+    const [customRunLog, runLog, legacyLog, markers] = await Promise.all([
+      runsDir ? optionalText(join(runsDir, key, 'runner.log')) : Promise.resolve(''),
+      optionalText(join(stateDir, 'runs', key, 'runner.log')),
       optionalText(join(stateDir, 'runner-logs', key + '.log')),
       optionalText(join(stateDir, key + '.stages.jsonl'))
     ]);
+    const log = customRunLog || runLog || legacyLog;
     const started = Date.parse([...log.matchAll(/^\[([^\]]+)\] Runner started/gm)].at(-1)?.[1]);
     const ended = Date.parse([...log.matchAll(/^\[([^\]]+)\] Runner ended/gm)].at(-1)?.[1]);
     const active = activeKeys.has(key);

@@ -21,9 +21,17 @@ const output = createInterface({ input: server.stdout });
 const helper = fileURLToPath(new URL('./allow-chrome-debugging.ps1', import.meta.url));
 const stateDir = process.env.HSTACK_HELPSCOUT_STATE_DIR ??
   join(process.env.LOCALAPPDATA ?? homedir(), 'hstack-helpscout', 'state');
-const logDir = join(stateDir, 'chrome-consent');
+const runsDir = process.env.HSTACK_BENNY_RUNS_DIR && isAbsolute(process.env.HSTACK_BENNY_RUNS_DIR)
+  ? process.env.HSTACK_BENNY_RUNS_DIR
+  : join(stateDir, 'runs');
 const key = process.env.HSTACK_BENNY_REQUEST_KEY;
 const isTicketRun = /^[1-9]\d*-[1-9]\d*$/.test(key ?? '');
+const runDir = isTicketRun
+  ? (process.env.HSTACK_BENNY_RUN_DIR && isAbsolute(process.env.HSTACK_BENNY_RUN_DIR)
+    ? process.env.HSTACK_BENNY_RUN_DIR
+    : join(runsDir, key))
+  : null;
+const logDir = runDir ? join(runDir, 'chrome-consent') : join(stateDir, 'chrome-consent');
 const prefix = isTicketRun ? key : 'session';
 const logPath = join(logDir, `${prefix}-${started}-${process.pid}.jsonl`);
 const waiting = [];

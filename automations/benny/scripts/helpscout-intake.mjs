@@ -1,7 +1,8 @@
 import { spawn } from 'node:child_process';
+import { unwatchFile, watchFile } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
-import { appendFile, mkdir, open, readFile, rename, unlink, writeFile } from 'node:fs/promises';
-import { basename, extname, isAbsolute, join } from 'node:path';
+import { appendFile, mkdir, open, readdir, readFile, realpath, rename, stat, unlink, writeFile } from 'node:fs/promises';
+import { basename, extname, isAbsolute, join, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { renderTicketQuery } from './ticket-queries.mjs';
 import { recordStage, stageLabels } from './token-usage.mjs';
@@ -9,18 +10,60 @@ import { recordStage, stageLabels } from './token-usage.mjs';
 const base = new URL('https://api.helpscout.net/v2/');
 const watchIntervalMs = 20000;
 const scanOverlapMs = 120000;
-const trigger = /^(?:\s|<\/?(?:p|div|span|strong|b)(?:\s[^>]*)?>)*\[hstack\]/i;
+const trigger = /^(?:\s|<\/?(?:p|div|span|strong|b)(?:\s[^>]*)?>)*\[(?:hstack|verify)\]/i;
 const silent = /\[silent\]/i;
+const evidenceTypes = new Map([['.mp4', 'video/mp4'], ['.png', 'image/png'],
+  ['.jpg', 'image/jpeg'], ['.jpeg', 'image/jpeg']]);
+const escapeHtml = text => text.replace(/[&<>"']/g, char => ({
+  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+})[char]);
 const noteText = note => (note?.body ?? '').replace(/<[^>]*>/g, ' ')
   .replace(/&(?:nbsp|#0*160|#x0*a0);/gi, ' ').trim();
+function parseRequestTags(body) {
+  let rest = noteText({ body });
+  let verify = false;
+  let app;
+  while (true) {
+    const match = /^\[([a-z0-9]+(?:-[a-z0-9]+)*)\]\s*/i.exec(rest);
+    if (!match) break;
+    const tag = match[1].toLowerCase();
+    rest = rest.slice(match[0].length);
+    if (tag === 'hstack' || tag === 'silent') continue;
+    if (tag === 'verify') { verify = true; continue; }
+    if (!app) app = tag;
+  }
+  return { verify, app };
+}
 const progressLabels = new Map([
   ['queued', 'Đang xếp hàng'],
   ['stopped', 'Đã dừng'],
   ['running', 'Đang xử lý'], ['blocked', 'Bị chặn'], ['failed', 'Gặp lỗi'], ['done', 'Đã hoàn thành']
 ]);
+const finalizingLabel = 'Đang hoàn tất (chờ đính kèm bằng chứng)';
 
 function noteMarker(key) {
   return 'Hstack \u00b7 ' + key + ' \u00b7 ';
+}
+
+export function resolveRunsDir(stateDir, runsDir) {
+  if (runsDir) {
+    if (!isAbsolute(runsDir)) throw new Error('Set HSTACK_BENNY_RUNS_DIR to an absolute path.');
+    return runsDir;
+  }
+  return join(stateDir, 'runs');
+}
+
+export function runDirectories(runsRoot, key) {
+  const runDir = join(runsRoot, key);
+  return {
+    runDir,
+    runnerLog: join(runDir, 'runner.log'),
+    chromeConsentDir: join(runDir, 'chrome-consent'),
+    logDir: join(runDir, 'logs'),
+    rawDir: join(runDir, 'raw'),
+    evidenceDir: join(runDir, 'evidence'),
+    tmpDir: join(runDir, 'tmp'),
+  };
 }
 
 async function recordEvent(stateDir, key, type, data = {}) {
@@ -30,6 +73,57 @@ async function recordEvent(stateDir, key, type, data = {}) {
   } catch (error) {
     console.error(`${key}: Cannot record ${type}: ${error.message}`);
   }
+}
+
+function isPidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code === 'EPERM';
+  }
+}
+
+async function writeActiveJob(stateDir, job, ownerPid = process.pid) {
+  const dir = join(stateDir, 'active-jobs');
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  const record = {
+    key: job.key, app: job.app ?? null, mode: job.mode ?? null,
+    project: job.project ?? null, ticket: job.ticket, number: job.number,
+    pid: ownerPid, startedAt: Date.now()
+  };
+  await writeFile(join(dir, job.key + '.json'), JSON.stringify(record), { mode: 0o600 });
+}
+
+async function removeActiveJob(stateDir, key) {
+  await unlink(join(stateDir, 'active-jobs', key + '.json')).catch(error => {
+    if (error.code !== 'ENOENT') throw error;
+  });
+}
+
+async function readExternalActiveJobs(stateDir, ownerPid = process.pid) {
+  const dir = join(stateDir, 'active-jobs');
+  let names;
+  try { names = await readdir(dir); }
+  catch (error) { if (error.code === 'ENOENT') return []; throw error; }
+  const external = [];
+  for (const name of names) {
+    if (!name.endsWith('.json')) continue;
+    const path = join(dir, name);
+    try {
+      const entry = JSON.parse(await readFile(path, 'utf8'));
+      if (entry.pid === ownerPid) continue;
+      if (!isPidAlive(entry.pid)) {
+        await unlink(path).catch(() => {});
+        continue;
+      }
+      external.push(entry);
+    } catch {
+      // Ignore transient or unreadable files.
+    }
+  }
+  return external;
 }
 
 function id(value) {
@@ -118,7 +212,8 @@ export async function intake(api, config, activeKeys, controls) {
 }
 
 async function* scan(api, {
-  mailbox, since, stateDir, operatorIds, ticketNumber, transcriptDir, trace, modifiedSince = since, signal
+  mailbox, since, stateDir, runsDir, operatorIds, ticketNumber, transcriptDir, trace, modifiedSince = since, signal,
+  commandsOnly = false
 },
   activeKeys = () => new Set(), controls) {
   mailbox = id(mailbox);
@@ -132,11 +227,18 @@ async function* scan(api, {
   else query.set('modifiedSince', new Date(modifiedSince).toISOString().replace(/\.\d{3}Z$/, 'Z'));
   trace?.('scan started');
   const conversations = new Map();
-  for await (const entry of pages(api, 'conversations?' + query, 'conversations')) {
-    if (signal?.aborted) return;
-    if (id(entry.mailboxId) !== mailbox) throw new Error('Unexpected mailbox in conversation listing.');
-    if (ticketNumber && String(entry.number) !== ticketNumber) continue;
-    conversations.set(id(entry.id), entry);
+  if (!commandsOnly) {
+    for await (const entry of pages(api, 'conversations?' + query, 'conversations')) {
+      if (signal?.aborted) return;
+      if (id(entry.mailboxId) !== mailbox) throw new Error('Unexpected mailbox in conversation listing.');
+      if (ticketNumber && String(entry.number) !== ticketNumber) continue;
+      conversations.set(id(entry.id), entry);
+    }
+  }
+  for (const active of controls?.activeTickets?.() ?? []) {
+    if (ticketNumber && String(active.number) !== String(ticketNumber)) continue;
+    const convId = id(active.id);
+    if (!conversations.has(convId)) conversations.set(convId, { id: convId, number: active.number, mailboxId: mailbox });
   }
   for (const [conversation, entry] of conversations) {
     if (signal?.aborted) return;
@@ -151,7 +253,9 @@ async function* scan(api, {
           !(Date.parse(note.createdAt) >= eligibleSince)) continue;
       const command = /^\[(status|usage|stop|continue)\]$/i.exec(noteText(note))?.[1].toLowerCase() ??
         (/^\[continue\]\s+\[silent\]$/i.test(noteText(note)) ? 'continue' : undefined);
+      if (commandsOnly && !['status', 'usage', 'stop'].includes(command)) continue;
       if (['stop', 'continue'].includes(command) && !controls) continue;
+      if (!commandsOnly && ['status', 'usage', 'stop'].includes(command) && controls?.hasExternalJob?.(conversation)) continue;
       let queryCommand = command;
       if (!queryCommand && !trigger.test(note.body ?? '')) continue;
       const source = id(note.id);
@@ -174,6 +278,7 @@ async function* scan(api, {
       let body = 'Đã tiếp nhận yêu cầu. Đang đọc và phân loại ticket.';
       let continuation;
       let record;
+      let mode;
       try {
         record = await checkMailbox(api, conversation, mailbox);
         if (command === 'stop') {
@@ -187,13 +292,20 @@ async function* scan(api, {
             continuation = await priorRun(stateDir, mailbox, conversation, source, await threads(api, conversation));
             if (continuation) {
               queryCommand = undefined;
+              mode = continuation.mode;
               body = `Đã tiếp nhận yêu cầu tiếp tục từ lượt ${continuation.key}.`;
             } else body = 'Không tìm thấy lượt gần nhất có thể tiếp tục. Gửi [hstack] để tạo yêu cầu mới.';
           }
         } else if (queryCommand) {
           body = await renderTicketQuery(queryCommand, {
-            stateDir, transcriptDir, conversation, mailbox, history, activeKeys: activeKeys()
+            stateDir, runsDir, transcriptDir, conversation, mailbox, history, activeKeys: activeKeys()
           });
+        } else {
+          const tags = parseRequestTags(note.body ?? '');
+          if (tags.verify) {
+            mode = 'verify';
+            body = 'Đã tiếp nhận yêu cầu xác minh [verify]. Đang kiểm tra bản sửa và xác minh lại xem lỗi còn tái diễn không.';
+          }
         }
       } catch (error) {
         await unlink(intent);
@@ -211,13 +323,16 @@ async function* scan(api, {
       const ownNote = id(response.headers.get('Resource-ID'));
       await writeFile(receipt, JSON.stringify({
         conversation, mailbox, ownNote, ticketNumber: record.number, ...(queryCommand ? { kind: queryCommand } : {}),
+        ...(mode ? { mode } : {}),
         ...(continuation ? { previousKey: continuation.key, originalSource: continuation.originalSource } : {})
       }), { flag: 'wx' });
       if (queryCommand) continue;
       await recordEvent(stateDir, key, 'accepted');
-      yield continuation ? {
+      const claim = continuation ? {
         ...handoff(key, record, continuation.original, history, note), previousKey: continuation.key
       } : handoff(key, record, note, history);
+      if (mode) claim.mode = mode;
+      yield claim;
     }
   }
   trace?.(`scan finished (${conversations.size} conversations)`);
@@ -239,7 +354,7 @@ async function priorRun(stateDir, mailbox, conversation, before, history) {
     if (!progress?.startsWith(noteMarker(key)) || progress.startsWith(noteMarker(key) + 'Đã hoàn thành.')) return null;
     const originalSource = receipt.originalSource ?? String(note.id);
     const original = notes.get(originalSource);
-    return original?.type === 'note' && trigger.test(original.body ?? '') ? { key, originalSource, original } : null;
+    return original?.type === 'note' && trigger.test(original.body ?? '') ? { key, originalSource, original, mode: receipt.mode } : null;
   }
   return null;
 }
@@ -285,7 +400,7 @@ export async function resume(api, config, key) {
   if (!note || !trigger.test(note.body ?? '')) throw new Error('Original trigger is no longer present.');
   const requester = history.find(thread => String(thread.id) === source && thread.type === 'note');
   if (!requester) throw new Error('Requesting note is no longer present.');
-  const result = { ...handoff(key, record, note, history, requester), progress: current.body };
+  const result = { ...handoff(key, record, note, history, requester), ...(receipt.mode ? { mode: receipt.mode } : {}), progress: current.body };
   if (!receipt.previousKey) return result;
   const { current: previous } = await ownedNote(api, config, receipt.previousKey);
   return { ...result, previousKey: receipt.previousKey, previousProgress: previous.body };
@@ -335,16 +450,14 @@ export async function update(api, config, key, report) {
     throw new Error('Provide supported report sections with at most 1200 characters each.');
   }
   const { conversation, ownNote, marker } = await ownedNote(api, config, key);
-  const escape = text => text.replace(/[&<>"']/g, char => ({
-    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
-  })[char]);
-  const body = value => escape(value.trim()).replace(/\r\n?|\n/g, '<br>');
+  const body = value => escapeHtml(value.trim()).replace(/\r\n?|\n/g, '<br>');
   const items = links.map(link => {
     const { url, label, detail } = typeof link === 'string' ? { url: link, label: link } : link;
     const showDetail = detail && new URL(url).hostname !== 'admin.shopify.com';
-    return `<br>• <a href="${escape(url)}">${escape(label.trim())}</a>${showDetail ? ' · ' + body(detail) : ''}`;
+    return `<br>• <a href="${escapeHtml(url)}">${escapeHtml(label.trim())}</a>${showDetail ? ' · ' + body(detail) : ''}`;
   });
-  const value = marker + label + '. ' + body(report.summary) +
+  const displayLabel = report.status === 'done' && config.pendingEvidence ? finalizingLabel : label;
+  const value = marker + displayLabel + '. ' + body(report.summary) +
     Object.entries(sectionLabels).filter(([key]) => Object.hasOwn(sections, key))
       .map(([key, heading]) => `<br><br><strong>${heading}</strong><br>${body(sections[key])}`).join('') +
     (items.length ? '<br><br><strong>Liên kết</strong>' + items.join('') : '');
@@ -371,8 +484,7 @@ export async function updateStage(api, config, key, phase, detail) {
 export async function attachEvidence(api, config, key, filePath) {
   if (!filePath || !isAbsolute(filePath)) throw new Error('Provide the absolute path to a reviewed evidence file.');
   const fileName = basename(filePath);
-  const mimeType = new Map([['.mp4', 'video/mp4'], ['.png', 'image/png'],
-    ['.jpg', 'image/jpeg'], ['.jpeg', 'image/jpeg']]).get(extname(fileName).toLowerCase());
+  const mimeType = evidenceTypes.get(extname(fileName).toLowerCase());
   if (!mimeType) throw new Error('Evidence must be an MP4, PNG, or JPEG file.');
   const sizeLimit = 10_000_000;
   const { conversation, ownNote, current } = await ownedNote(api, config, key);
@@ -410,35 +522,106 @@ export async function attachEvidence(api, config, key, filePath) {
   return { key, fileName, attachmentId: id(attachment.id) };
 }
 
+async function attachReviewedEvidence(api, config, key, signal) {
+  const { stateDir } = config;
+  const runsRoot = resolveRunsDir(stateDir, config.runsDir);
+  const directory = runDirectories(runsRoot, key).evidenceDir;
+  let target;
+  let entries;
+  try {
+    target = runDirectories(await realpath(runsRoot), key).evidenceDir;
+    if (relative(target, await realpath(directory))) throw new Error('The reviewed directory resolves outside its run.');
+    entries = await readdir(directory, { withFileTypes: true });
+  } catch (error) {
+    if (error.code === 'ENOENT') return [];
+    await recordEvent(stateDir, key, 'evidence-upload', { status: 'failed', error: error.message });
+    return ['Không đọc được thư mục bằng chứng của lượt.'];
+  }
+
+  const failures = [];
+  for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+    if (signal?.aborted) break;
+    if (!entry.isFile() || entry.name.startsWith('.') || !evidenceTypes.has(extname(entry.name).toLowerCase())) continue;
+    try {
+      const path = join(directory, entry.name);
+      if (relative(join(target, entry.name), await realpath(path))) {
+        throw new Error('The evidence file resolves outside its run.');
+      }
+      const result = await attachEvidence(api, config, key, path);
+      await recordEvent(stateDir, key, 'evidence-upload', { status: 'attached', ...result });
+    } catch (error) {
+      await recordEvent(stateDir, key, 'evidence-upload', { status: 'failed', fileName: entry.name, error: error.message });
+      const reason = error.status ? `Help Scout HTTP ${error.status}`
+        : /under 10 MB/.test(error.message) ? 'file phải dưới 10 MB và không được rỗng' : 'không xác minh được file';
+      failures.push(`${entry.name} (${reason})`);
+    }
+  }
+  return failures;
+}
+
 export async function dispatchAndVerify(api, config, claim, dispatch, signal) {
   const { key } = claim;
+  async function stopRun(runnerError) {
+    await update(api, config, key, { status: 'stopped', summary: 'Operator đã dừng lượt này bằng [stop].' });
+    await recordEvent(config.stateDir, key, 'finished', { status: 'stopped' });
+    return { status: 'stopped', runnerError };
+  }
   let runnerError;
   try {
     if (!signal?.aborted) await dispatch(claim, signal);
   } catch (error) {
     runnerError = error;
   }
-  if (signal?.aborted) {
-    await update(api, config, key, { status: 'stopped', summary: 'Operator đã dừng lượt này bằng [stop].' });
-    await recordEvent(config.stateDir, key, 'finished', { status: 'stopped' });
-    return { status: 'stopped', runnerError };
-  }
+  if (signal?.aborted) return stopRun(runnerError);
   const { current, marker } = await ownedNote(api, config, key);
   const progress = current.body.replace(/^<p>/i, '').slice(marker.length);
-  const status = [...progressLabels].find(([, label]) => progress.startsWith(label + '. '))?.[0];
-  if (status && status !== 'running' && status !== 'queued') {
-    await recordEvent(config.stateDir, key, 'finished', { status });
-    return { status, runnerError };
+  const wasFinalizing = progress.startsWith(finalizingLabel + '. ');
+  let status = wasFinalizing ? 'done' : [...progressLabels].find(([, label]) => progress.startsWith(label + '. '))?.[0];
+  if (!status || status === 'running' || status === 'queued') {
+    const summary = 'Runner ended before recording a final outcome. Check the private runner log for this request.';
+    await update(api, config, key, { status: 'failed', summary });
+    status = 'failed';
+    runnerError ??= new Error(summary);
   }
-  const summary = 'Runner ended before recording a final outcome. Check the private runner log for this request.';
-  await update(api, config, key, { status: 'failed', summary });
-  await recordEvent(config.stateDir, key, 'finished', { status: 'failed' });
-  return { status: 'failed', runnerError: runnerError ?? new Error(summary) };
+
+  const failures = status === 'stopped' ? [] : await attachReviewedEvidence(api, config, key, signal);
+  if (signal?.aborted) return stopRun(runnerError);
+  if (failures.length) {
+    const note = await ownedNote(api, config, key);
+    let value = note.current.body;
+    if (status === 'done') {
+      status = 'blocked';
+      const doneHeader = marker + (wasFinalizing ? finalizingLabel : progressLabels.get('done')) + '. ';
+      value = value.replace(doneHeader, marker + progressLabels.get(status) + '. ');
+    }
+    const heading = '<strong>Đính kèm bằng chứng</strong>';
+    if (!value.includes(heading)) {
+      value += `<br><br>${heading}<br>Watcher chưa đính kèm được: ${failures.map(escapeHtml).join(', ')}.`;
+      await api(`conversations/${note.conversation}/threads/${note.ownNote}`, 'PATCH', { op: 'replace', path: '/text', value });
+    }
+  } else if (status === 'done' && wasFinalizing) {
+    const note = await ownedNote(api, config, key);
+    const value = note.current.body.replace(marker + finalizingLabel + '. ', marker + progressLabels.get('done') + '. ');
+    if (value !== note.current.body) {
+      await api(`conversations/${note.conversation}/threads/${note.ownNote}`, 'PATCH', { op: 'replace', path: '/text', value });
+    }
+  }
+  if (status === 'done') {
+    try {
+      const mention = await sendCompletionMention(api, config, key);
+      await recordEvent(config.stateDir, key, 'completion-mention', { status: mention.status, noteId: mention.noteId });
+    } catch (error) {
+      await recordEvent(config.stateDir, key, 'completion-mention', { status: 'failed' });
+      console.error(`${key}: Completion mention failed: ${error.message}`);
+    }
+  }
+  await recordEvent(config.stateDir, key, 'finished', { status });
+  return { status, runnerError };
 }
 
 export async function watch(api, config, {
-  signal, intervalMs = watchIntervalMs, rateLimitMs = 60000,
-  onClaim, onRateLimit, onError = console.error, onProgress = () => {}, routes
+  signal, drainSignal, intervalMs = watchIntervalMs, rateLimitMs = 60000,
+  onClaim, onRateLimit, onError = console.error, onProgress = () => {}, routes, ownerPid = process.pid
 }) {
   const cursorPath = config.ticketNumber ? undefined : join(config.stateDir, `scan-${id(config.mailbox)}.json`);
   const eligibleSince = Date.parse(config.since);
@@ -456,8 +639,12 @@ export async function watch(api, config, {
     }
   }
   const jobs = new Set();
+  let externalJobs = [];
   const controls = {
-    hasJobs: ticket => [...jobs].some(job => job.ticket === ticket && !job.controller.signal.aborted),
+    activeTickets: () => [...new Map([...jobs].map(job => [job.ticket, { id: job.ticket, number: job.number }])).values()],
+    hasExternalJob: ticket => externalJobs.some(ext => ext.ticket === ticket),
+    hasJobs: ticket => [...jobs].some(job => job.ticket === ticket && !job.controller.signal.aborted) ||
+      externalJobs.some(ext => ext.ticket === ticket),
     stop(ticket, source) {
       let count = 0;
       for (const job of jobs) {
@@ -480,21 +667,30 @@ export async function watch(api, config, {
     for (const job of jobs) {
       if (job.running) continue;
       const ahead = [...job.dependencies].filter(dependency => jobs.has(dependency));
-      if (!ahead.length) {
+      const externalAhead = job.mode === 'verify' ? [] : externalJobs.filter(ext =>
+        ext.mode !== 'verify' && (!job.project || !ext.project || ext.project === job.project || ext.ticket === job.ticket));
+      const allAhead = [...ahead, ...externalAhead];
+      if (!allAhead.length) {
         job.running = true;
         const request = job.project ? { key: job.key, app: job.app } : { key: job.key };
         if (job.previousKey) request.previousKey = job.previousKey;
-        job.done = job.progress.then(() => onClaim(request, job.controller.signal))
+        if (job.mode) request.mode = job.mode;
+        job.done = job.progress
+          .then(() => writeActiveJob(config.stateDir, job, ownerPid))
+          .then(() => onClaim(request, job.controller.signal))
           .catch(error => onError(error, job.key))
-          .finally(() => {
+          .finally(async () => {
+            await removeActiveJob(config.stateDir, job.key).catch(error => onError(error, job.key));
             jobs.delete(job);
             refresh();
           });
         continue;
       }
-      const active = [...new Set(ahead.filter(dependency => dependency.running)
-        .map(dependency => '#' + dependency.number))];
-      const position = 1 + ahead.filter(dependency => !dependency.running).length;
+      const active = [...new Set([
+        ...ahead.filter(dependency => dependency.running).map(dependency => '#' + dependency.number),
+        ...externalAhead.map(ext => '#' + ext.number)
+      ])];
+      const position = 1 + allAhead.filter(dependency => !dependency.running && !dependency.pid).length;
       const summary = `Thứ ${position} trong hàng đợi.` +
         (active.length ? ` Đang chờ ticket ${active.join(', ')} xử lý xong.` : '');
       if (summary === job.summary) continue;
@@ -503,48 +699,75 @@ export async function watch(api, config, {
         .catch(error => onError(error, job.key));
     }
   };
-  while (!signal.aborted) {
-    const startedAt = Date.now();
-    const modifiedSince = checkpoint === undefined ? eligibleSince : Math.max(eligibleSince, checkpoint - scanOverlapMs);
-    let rateLimited = false;
-    try {
-      for await (const claim of scan(api, { ...config, modifiedSince, signal },
-        () => new Set([...jobs].filter(job => job.running && !job.controller.signal.aborted).map(job => job.key)),
-        controls)) {
-        const app = noteText({ body: claim.request })
-          .match(/^\[hstack\]\s*(?:\[silent\]\s*)?\[([a-z0-9]+(?:-[a-z0-9]+)*)\]/i)?.[1]?.toLowerCase();
-        const project = routes && app && Object.hasOwn(routes, app) ? routes[app] : null;
-        const dependencies = new Set();
-        for (const earlier of jobs) {
-          if (project && earlier.project && earlier.project !== project && earlier.ticket !== claim.ticket.id) continue;
-          dependencies.add(earlier);
-          for (const dependency of earlier.dependencies) {
-            if (jobs.has(dependency)) dependencies.add(dependency);
+  try {
+    while (!signal.aborted && (!drainSignal?.aborted || jobs.size > 0)) {
+      const startedAt = Date.now();
+      const commandsOnly = Boolean(drainSignal?.aborted);
+      externalJobs = commandsOnly ? [] : await readExternalActiveJobs(config.stateDir, ownerPid);
+      refresh();
+      const modifiedSince = checkpoint === undefined ? eligibleSince : Math.max(eligibleSince, checkpoint - scanOverlapMs);
+      let rateLimited = false;
+      try {
+        for await (const claim of scan(api, { ...config, modifiedSince, signal, commandsOnly },
+          () => new Set([...jobs].filter(job => job.running && !job.controller.signal.aborted).map(job => job.key)),
+          controls)) {
+          const { app } = parseRequestTags(claim.request);
+          const mode = claim.mode;
+          const project = routes && app && Object.hasOwn(routes, app) ? routes[app] : null;
+          const dependencies = new Set();
+          if (mode !== 'verify') {
+            for (const earlier of jobs) {
+              if (earlier.mode === 'verify') continue;
+              if (project && earlier.project && earlier.project !== project && earlier.ticket !== claim.ticket.id) continue;
+              dependencies.add(earlier);
+              for (const dependency of earlier.dependencies) {
+                if (jobs.has(dependency) && dependency.mode !== 'verify') dependencies.add(dependency);
+              }
+            }
           }
+          jobs.add({ key: claim.key, app, mode, project, ticket: claim.ticket.id, number: claim.ticket.number ?? claim.ticket.id,
+            previousKey: claim.previousKey, controller: new AbortController(), dependencies, progress: Promise.resolve() });
+          refresh();
         }
-        jobs.add({ key: claim.key, app, project, ticket: claim.ticket.id, number: claim.ticket.number ?? claim.ticket.id,
-          previousKey: claim.previousKey, controller: new AbortController(), dependencies, progress: Promise.resolve() });
-        refresh();
+        if (!signal.aborted && !commandsOnly && cursorPath) {
+          // The next poll overlaps this scan's start so changes made while it ran can be read again.
+          const pending = `${cursorPath}.${process.pid}.tmp`;
+          await writeFile(pending, JSON.stringify({ since: eligibleSince, operators, startedAt }), { mode: 0o600 });
+          await rename(pending, cursorPath);
+          checkpoint = startedAt;
+        }
+      } catch (error) {
+        if (error.status !== 429) throw error;
+        rateLimited = true;
+        onRateLimit();
       }
-      if (!signal.aborted && cursorPath) {
-        // The next poll overlaps this scan's start so changes made while it ran can be read again.
-        const pending = `${cursorPath}.${process.pid}.tmp`;
-        await writeFile(pending, JSON.stringify({ since: eligibleSince, operators, startedAt }), { mode: 0o600 });
-        await rename(pending, cursorPath);
-        checkpoint = startedAt;
+      if (signal.aborted || (drainSignal?.aborted && jobs.size === 0)) break;
+      const waitMs = rateLimited ? rateLimitMs : Math.max(0, intervalMs - (Date.now() - startedAt));
+      const sleepController = new AbortController();
+      const onOuterAbort = () => sleepController.abort();
+      signal.addEventListener('abort', onOuterAbort, { once: true });
+      if (signal.aborted) sleepController.abort();
+      const activeDone = drainSignal?.aborted ? [...jobs].map(job => job.done).filter(Boolean) : [];
+      try {
+        if (activeDone.length) {
+          await Promise.race([
+            delay(waitMs, undefined, { signal: sleepController.signal }),
+            Promise.allSettled(activeDone).then(() => sleepController.abort())
+          ]);
+        } else {
+          await delay(waitMs, undefined, { signal: sleepController.signal });
+        }
+      } catch (error) {
+        if (!signal.aborted && error.name === 'AbortError' && drainSignal?.aborted) continue;
+        if (!signal.aborted || error.name !== 'AbortError') throw error;
+      } finally {
+        signal.removeEventListener('abort', onOuterAbort);
+        sleepController.abort();
       }
-    } catch (error) {
-      if (error.status !== 429) throw error;
-      rateLimited = true;
-      onRateLimit();
     }
-    try {
-      await delay(rateLimited ? rateLimitMs : Math.max(0, intervalMs - (Date.now() - startedAt)), undefined, { signal });
-    } catch (error) {
-      if (!signal.aborted || error.name !== 'AbortError') throw error;
-    }
+  } finally {
+    while (jobs.size) await Promise.all([...jobs].map(job => job.done).filter(Boolean));
   }
-  while (jobs.size) await Promise.all([...jobs].map(job => job.done).filter(Boolean));
 }
 
 async function readAppRoutes(path) {
@@ -590,7 +813,31 @@ export function createDispatcher(env, { logDir } = {}) {
       !Array.isArray(args) || args.some(arg => typeof arg !== 'string')) {
     throw new Error('Configure absolute Benny runner, workspace, and app routes (or single-app configuration) paths and JSON runner arguments.');
   }
-  return async ({ key, app, previousKey }, signal) => {
+  const rawStagger = env.HSTACK_BENNY_SPAWN_STAGGER_MS;
+  const spawnStaggerMs = rawStagger === undefined || rawStagger === ''
+    ? 5000
+    : Math.max(0, Number(rawStagger) || 0);
+  let nextSpawnAt = 0;
+  let spawnGate = Promise.resolve();
+  const waitForSpawnSlot = signal => {
+    if (spawnStaggerMs <= 0) return Promise.resolve();
+    const wait = spawnGate.then(async () => {
+      if (signal?.aborted) return;
+      const waitMs = nextSpawnAt - Date.now();
+      if (waitMs > 0) {
+        try {
+          await delay(waitMs, undefined, { signal });
+        } catch (error) {
+          if (error.name !== 'AbortError') throw error;
+          return;
+        }
+      }
+      if (!signal?.aborted) nextSpawnAt = Date.now() + spawnStaggerMs;
+    });
+    spawnGate = wait.catch(() => {});
+    return wait;
+  };
+  return async ({ key, app, previousKey, mode }, signal) => {
     if (!/^[1-9]\d*-[1-9]\d*$/.test(key)) {
       throw new Error('Invalid Benny request key.');
     }
@@ -601,12 +848,32 @@ export function createDispatcher(env, { logDir } = {}) {
       : routes
       ? ' Identify the app from the ticket, resolve it with the route helper, and stop at triage if no unique route exists.'
       : ' Use the workspace-owned Benny configuration.';
-    const prompt = 'Run /hstack:hstack-helpscout-intake for acknowledged request ' + key +
-      '.' + routing + (previousKey ? ' Continue the prior run using previousKey and previousProgress from resume. Reuse verified evidence, check current state, and resume the unfinished work.' : '') +
-      ' Update only the receipt-owned internal note with the outcome.';
+    const prompt = mode === 'verify'
+      ? 'Run /hstack:hstack-helpscout-intake for acknowledged verification-only request ' + key +
+        '.' + routing + (previousKey ? ' Continue the prior verification run using previousKey and previousProgress from resume. Reuse verified evidence, check current state, and resume the unfinished verification.' : '') +
+        ' This is a [verify] run for a merged PR or fixed issue: do NOT edit source code, open a new PR, or leave permanent merchant/CS Dashboard changes. You MAY use standard Benny verification fixtures and temporary campaign/embed workflows (such as team test shop campaigns or wizz-support-scoped campaign tests) as long as you restore everything afterward.' +
+        ' Replay the reported journey on the target or production environment (following verify-existing-fix.md when a PR or commit is linked), confirm whether the bug is resolved or still recurs, and check adjacent regressions.' +
+        ' Save run logs, raw captures, and temp files under HSTACK_BENNY_RUN_DIR (logs/, raw/, tmp/) and never inside app repos or ad-hoc workspace folders.' +
+        ' Save visually verified, annotated evidence files or reviewed videos to HSTACK_BENNY_EVIDENCE_DIR. The watcher uploads them after the runner exits.' +
+        ' Save the outcome (done if verified fixed, failed if the bug still recurs or regressed, blocked if a prerequisite is missing) in the receipt-owned internal note. The watcher verifies evidence delivery before sending the completion mention.'
+      : 'Run /hstack:hstack-helpscout-intake for acknowledged request ' + key +
+        '.' + routing + (previousKey ? ' Continue the prior run using previousKey and previousProgress from resume. Reuse verified evidence, check current state, and resume the unfinished work.' : '') +
+        ' Own reproduction and verification as the coordinator. For a shared-source repair, use the documented Benny investigation and implementation workers before review.' +
+        ' Save run logs, raw captures, and temp files under HSTACK_BENNY_RUN_DIR (logs/, raw/, tmp/) and never inside app repos or ad-hoc workspace folders.' +
+        ' Save reviewed evidence files to HSTACK_BENNY_EVIDENCE_DIR. The watcher uploads them after the runner exits.' +
+        ' Save the outcome in the receipt-owned internal note. The watcher verifies evidence delivery before sending the completion mention.';
+    const runsRoot = env.HSTACK_BENNY_RUNS_DIR
+      ? resolveRunsDir(env.HSTACK_HELPSCOUT_STATE_DIR, env.HSTACK_BENNY_RUNS_DIR)
+      : env.HSTACK_HELPSCOUT_STATE_DIR ? join(env.HSTACK_HELPSCOUT_STATE_DIR, 'runs') : null;
+    const dirs = runsRoot ? runDirectories(runsRoot, key) : null;
+    if (dirs) {
+      await Promise.all([dirs.logDir, dirs.rawDir, dirs.evidenceDir, dirs.tmpDir].map(dir => mkdir(dir, { recursive: true, mode: 0o700 })));
+    }
     if (logDir) await mkdir(logDir, { recursive: true, mode: 0o700 });
-    const log = logDir ? await open(join(logDir, key + '.log'), 'a', 0o600) : null;
+    const runnerLogPath = logDir ? join(logDir, key + '.log') : dirs?.runnerLog;
+    const log = runnerLogPath ? await open(runnerLogPath, 'a', 0o600) : null;
     try {
+      await waitForSpawnSlot(signal);
       if (signal?.aborted) return;
       await log?.writeFile(`\n[${new Date().toISOString()}] Runner started for ${key}\n`);
       let stopping;
@@ -614,7 +881,19 @@ export function createDispatcher(env, { logDir } = {}) {
         if (signal?.aborted) { resolve({ stopped: true }); return; }
         const output = log?.fd ?? 'ignore';
         const runner = spawn(executable, [...args, prompt], {
-          cwd, env: { ...env, HSTACK_BENNY_REQUEST_KEY: key },
+          cwd,
+          env: {
+            ...env,
+            HSTACK_BENNY_REQUEST_KEY: key,
+            ...(mode ? { HSTACK_BENNY_MODE: mode } : {}),
+            ...(dirs ? {
+              HSTACK_BENNY_RUN_DIR: dirs.runDir,
+              HSTACK_BENNY_LOG_DIR: dirs.logDir,
+              HSTACK_BENNY_RAW_DIR: dirs.rawDir,
+              HSTACK_BENNY_EVIDENCE_DIR: dirs.evidenceDir,
+              HSTACK_BENNY_TMP_DIR: dirs.tmpDir,
+            } : {}),
+          },
           stdio: ['ignore', output, output], windowsHide: true, detached: process.platform !== 'win32'
         });
         const stop = () => {
@@ -657,6 +936,7 @@ async function main([command, key, ...otherArgs]) {
     since: env.HSTACK_HELPSCOUT_SINCE,
     operatorIds: (env.HSTACK_HELPSCOUT_OPERATOR_IDS ?? '').split(',').map(value => value.trim()).filter(Boolean),
     stateDir: env.HSTACK_HELPSCOUT_STATE_DIR,
+    runsDir: env.HSTACK_BENNY_RUNS_DIR ? resolveRunsDir(env.HSTACK_HELPSCOUT_STATE_DIR, env.HSTACK_BENNY_RUNS_DIR) : undefined,
     trace: env.HSTACK_HELPSCOUT_TRACE === '1' ? message => console.error(`[${new Date().toISOString()}] ${message}`) : undefined
   };
   if (!config.stateDir) throw new Error('Set HSTACK_HELPSCOUT_STATE_DIR to a private persistent directory.');
@@ -664,15 +944,33 @@ async function main([command, key, ...otherArgs]) {
   let result;
   if (command === 'watch') {
     const routes = env.HSTACK_BENNY_APP_ROUTES ? await readAppRoutes(env.HSTACK_BENNY_APP_ROUTES) : undefined;
-    const dispatch = createDispatcher(env, { logDir: join(config.stateDir, 'runner-logs') });
+    const dispatch = createDispatcher(env);
     const controller = new AbortController();
+    const drainController = new AbortController();
     const stop = () => controller.abort();
+    const drainFile = env.HSTACK_HELPSCOUT_DRAIN_FILE;
+    const onDrain = stats => {
+      if (!stats.isFile() || drainController.signal.aborted) return;
+      console.error('Watcher update requested. Finishing accepted jobs before exit.');
+      drainController.abort();
+    };
+    if (drainFile) {
+      if (!isAbsolute(drainFile)) throw new Error('The watcher drain path must be absolute.');
+      watchFile(drainFile, { persistent: false, interval: 500 }, onDrain);
+    }
     process.on('SIGINT', stop);
     process.on('SIGTERM', stop);
     console.error(`Watching Help Scout every ${watchIntervalMs / 1000} seconds. Press Ctrl+C to stop.`);
     try {
+      if (drainFile) {
+        const request = await stat(drainFile).catch(error => {
+          if (error.code !== 'ENOENT') throw error;
+        });
+        if (request) onDrain(request);
+      }
       await watch(api, config, {
         signal: controller.signal,
+        drainSignal: drainController.signal,
         routes,
         onProgress: async (key, report) => {
           await update(api, config, key, report);
@@ -695,6 +993,8 @@ async function main([command, key, ...otherArgs]) {
         onRateLimit: () => console.error('Help Scout rate limit reached. Retrying in 60 seconds.')
       });
     } finally {
+      if (drainFile) unwatchFile(drainFile, onDrain);
+      if (drainFile && drainController.signal.aborted) await unlink(drainFile).catch(() => {});
       process.off('SIGINT', stop);
       process.off('SIGTERM', stop);
     }
@@ -708,7 +1008,10 @@ async function main([command, key, ...otherArgs]) {
   else if (command === 'update') {
     const chunks = [];
     for await (const chunk of process.stdin) chunks.push(chunk);
-    result = await update(api, config, key, JSON.parse(Buffer.concat(chunks).toString('utf8')));
+    const evidenceDir = env.HSTACK_BENNY_EVIDENCE_DIR;
+    const evidenceFiles = evidenceDir ? await readdir(evidenceDir).catch(() => []) : [];
+    const pendingEvidence = evidenceFiles.some(name => !name.startsWith('.'));
+    result = await update(api, { ...config, pendingEvidence }, key, JSON.parse(Buffer.concat(chunks).toString('utf8')));
   } else throw new Error('Usage: helpscout-intake.mjs watch | intake | resume KEY | stage KEY PHASE DETAIL | attach KEY FILE | mention KEY | update KEY (JSON on stdin) | route [APP_ID...]');
   console.log(JSON.stringify(result));
 }

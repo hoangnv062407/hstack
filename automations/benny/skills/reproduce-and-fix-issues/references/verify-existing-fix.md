@@ -13,12 +13,12 @@ Use this verification-only workflow when a concrete pull request or merged commi
 
 1. Start the pinned baseline and confirm its running revision. For storefront issues, use the approved Shopify staging preview, [Chrome DevTools procedure](control-adapter.md), preflight checks, and the relevant feature map entry.
 2. Execute the ticket's exact journey and record the state that distinguishes the defect. For a local issue, run the exact test, CLI command, or local runtime interaction that exposes the reported behavior. Record the input and output.
-3. Reset to equivalent starting conditions and repeat. For storefront runs, collect a baseline recording, a screenshot of the relevant state, and a read-only cross-check such as a response field, persisted state, or staging event. For local runs, keep separate runtime outputs for both attempts.
+3. Reset to equivalent starting conditions and repeat. For storefront runs, collect the [required baseline evidence](control-adapter.md#evidence-for-help-scout) and a read-only cross-check such as a response field, persisted state, or staging event. For local runs, keep separate runtime outputs for both attempts.
 4. Continue to patched verification when the baseline shows the same defect twice. For evidence-only requests, finish after baseline evidence collection. Share only approved, redacted evidence through the coordinator.
 
 ## Measure the patched revision
 
-1. Start the pinned patched revision on the same surface and confirm the running SHA. For storefront runs, recheck staging identity. Keep the after recording off for the first patched attempt.
+1. Start the pinned patched revision on the same surface and confirm the running SHA. For storefront runs, recheck staging identity and prepare the required evidence capture.
 2. Run the baseline journey once from an equivalent reset state. Verify that the defect is absent and that the expected behavior appears. Collect the same screenshot and state cross-check for storefront runs, or the corresponding runtime outputs for local runs.
 3. Exercise affected adjacent paths and relevant mobile or theme variants. Inspect console and network health for storefront runs, or run scoped regression checks for local runs. Record any coverage gaps and distinguish a build failure from a measured behavior failure.
 4. After the first patched attempt and relevant regression checks pass, reset again and record a separate browser replay. Repeat the same journey and validate its outcome again. Keep separate outputs for a local check without a browser. Use the after clip as fix evidence only if the recorded replay passes.

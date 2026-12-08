@@ -14,6 +14,8 @@ Watcher dùng app ID trong cặp ngoặc vuông thứ hai để xếp lịch. C�
 
 Benny mặc định lưu kết quả rồi thử gửi một @mention Help Scout cho người viết note khi lượt đạt **Đã hoàn thành**. Thêm `[silent]` để tắt ping cho lượt đó.
 
+Để xác minh lại một PR đã merge hoặc lỗi đã sửa (không sửa code hay tạo PR mới), dùng `[verify]` (ví dụ `[verify] [cart-drawer] Kiểm tra lại sau khi merge PR #33` hoặc `[verify] [silent] ...`). Lượt `[verify]` chạy ngay lập tức, không phải chờ hàng đợi và không chặn các lượt `[hstack]` khác.
+
 Tra [bảng app ID, tag Help Scout và tệp config Benny](08-goi-benny-tu-ticket.md#app-id) để chọn cú pháp cho từng app. Tài liệu đó cũng có ví dụ cho hai lệnh tra cứu `[status]` và `[usage]`.
 
 ### Đọc trạng thái
@@ -45,7 +47,7 @@ Benny đọc `%LOCALAPPDATA%/hstack-helpscout/shop-test-accounts.json` khi chọ
 
 Dùng tùy chọn `--env-file` của Node.js để nạp `watch.env`. Để quét một lượt, chạy `node automations/benny/scripts/helpscout-intake.mjs intake` từ thư mục gốc của hstack. Trong gói đã cài đặt, chương trình nằm tại `benny/scripts/helpscout-intake.mjs` bên dưới thư mục tài liệu của môi trường chạy agent.
 
-Benny dùng `node <intake-helper> attach KEY <đường-dẫn-tuyệt-đối>` để đính kèm từng video MP4 hoặc ảnh PNG/JPEG đã duyệt vào ghi chú nội bộ của lượt xử lý. Mỗi file phải dưới 10 MB. Lệnh đọc lại ghi chú để xác minh tệp đính kèm.
+Benny lưu video MP4 hoặc ảnh PNG/JPEG đã duyệt vào `HSTACK_BENNY_EVIDENCE_DIR`. Khi lượt chạy kết thúc, watcher tự đính kèm file dưới 10 MB vào đúng ghi chú nội bộ và đọc lại ghi chú để xác minh trước khi ping hoàn thành. Lượt chạy thủ công có thể dùng `node <intake-helper> attach KEY <đường-dẫn-tuyệt-đối>`.
 
 Với mailbox nhiều app, khai báo bảng định tuyến theo dạng `{"app-id":"D:/workspace/app.benny.json"}`. ID dùng chữ thường, số và dấu gạch nối. Benny đối chiếu app đã chỉ định với nội dung ticket. Nếu không có ID hợp lệ, Benny dùng lệnh `route` để phân loại. Ticket thiếu thông tin hoặc có nhiều app khả dĩ dừng ở triage. Config cần qua preflight trước khi tái hiện trên staging.
 
@@ -74,10 +76,13 @@ Tạo tệp `%LOCALAPPDATA%\hstack-helpscout\watch.env` một lần. Khai báo `
 ```powershell
 .\automations\benny\scripts\watch-helpscout.ps1 start
 .\automations\benny\scripts\watch-helpscout.ps1 status
+.\dist\claude-code\hstack\benny\scripts\watch-helpscout.ps1 update
 .\automations\benny\scripts\watch-helpscout.ps1 stop
 ```
 
 Trong gói đã cài đặt, chạy `watch-helpscout.ps1` nằm cạnh `helpscout-intake.mjs`. Có thể dùng `-EnvFile` để chỉ định tệp cấu hình khác. Xem `watch.err` để biết lỗi API hoặc lỗi khởi chạy và `watch.log` để lấy mã các yêu cầu đã tiếp nhận. Dừng chương trình theo dõi trước khi thay thông tin xác thực.
+
+Khi build cục bộ với marketplace `hstack-local` đã được cài, `node scripts/build-harnesses.mjs` cập nhật Claude Code và xếp lịch cập nhật watcher Windows trong nền. Watcher tạm ngừng nhận lượt mới, hoàn tất các lượt đang chạy và đã xếp hàng, rồi nạp bản mới và tiếp tục quét từ mốc đã lưu. Xem `watch-update.log` để biết tiến độ. Lệnh `update` ở trên dùng cho trường hợp cần cập nhật watcher riêng. Dùng `--build-only` khi chỉ cần tạo gói build cục bộ.
 
 ### CS Dashboard credentials
 

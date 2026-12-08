@@ -64,7 +64,7 @@ for (const failure of [false, true]) {
     const expectedCalls = ['initialize', 'tools/list', 'list_pages'];
     if (!failure) expectedCalls.push('evaluate_script', 'click', 'new_page');
     assert.deepEqual(calls.map(call => call.name), expectedCalls);
-    const logs = join(dir, 'chrome-consent');
+    const logs = join(dir, 'runs', '10-22', 'chrome-consent');
     const [name] = await readdir(logs);
     assert.match(name, /^10-22-/);
     const events = (await readFile(join(logs, name), 'utf8')).trim().split('\n').map(JSON.parse);

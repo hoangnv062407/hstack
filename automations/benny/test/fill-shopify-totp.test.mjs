@@ -1,0 +1,115 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+
+import {
+  decodeBase32,
+  generateTotp,
+  loadTotpSecret,
+  parseTotpConfig,
+  pickAuthPageId,
+} from '../scripts/fill-shopify-totp.mjs';
+
+test('generateTotp matches RFC 6238 SHA1 test vector at t=59s', () => {
+  // RFC 6238 test vector for ASCII "12345678901234567890" -> Base32 GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ
+  const secret = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ';
+  const cfg6 = parseTotpConfig(secret);
+  const res6 = generateTotp(cfg6, 59_000);
+  assert.equal(res6.code, '287082');
+
+  const cfg8 = parseTotpConfig(`otpauth://totp/Shopify:test?secret=${secret}&digits=8&period=30&algorithm=SHA1`);
+  const res8 = generateTotp(cfg8, 59_000);
+  assert.equal(res8.code, '94287082');
+});
+
+test('parseTotpConfig handles spaces/hyphens, otpauth URIs, and rejects invalid inputs', () => {
+  const spaced = parseTotpConfig('gezd gnbv-gy3t qojq gezd gnbv-gy3t qojq====');
+  assert.equal(spaced.digits, 6);
+  assert.equal(spaced.period, 30);
+  assert.equal(spaced.algorithm, 'SHA1');
+  assert.equal(decodeBase32('GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ').toString('ascii'), '12345678901234567890');
+
+  const uri = parseTotpConfig(
+    'otpauth://totp/Shopify:hoangnv%40agapicommerce.com?secret=GEZDGNBVGY3TQOJQ&digits=8&period=60&algorithm=SHA256'
+  );
+  assert.equal(uri.digits, 8);
+  assert.equal(uri.period, 60);
+  assert.equal(uri.algorithm, 'SHA256');
+
+  assert.throws(() => parseTotpConfig(''));
+  assert.throws(() => parseTotpConfig('NOT-VALID-BASE32!@#'));
+  assert.throws(() => parseTotpConfig('otpauth://totp/Test?secret=GEZDGNBV&digits=7'));
+  assert.throws(() => parseTotpConfig('otpauth://totp/Test?secret=GEZDGNBV&algorithm=MD5'));
+});
+
+test('loadTotpSecret follows priority: env > shopify-totp.secret > cs-dashboard.env > watch.env', () => {
+  const fakeLocalAppData = mkdtempSync(join(tmpdir(), 'totp-test-'));
+  try {
+    const dir = join(fakeLocalAppData, 'hstack-helpscout');
+    mkdirSync(dir, { recursive: true });
+
+    assert.equal(loadTotpSecret({ LOCALAPPDATA: fakeLocalAppData }), null);
+
+    writeFileSync(
+      join(dir, 'watch.env'),
+      '# comment\nHSTACK_SHOPIFY_TOTP_SECRET="WATCHSECRET23456"\n',
+      'utf8'
+    );
+    assert.deepEqual(loadTotpSecret({ LOCALAPPDATA: fakeLocalAppData }), {
+      raw: 'WATCHSECRET23456',
+      source: join(dir, 'watch.env'),
+    });
+
+    writeFileSync(
+      join(dir, 'cs-dashboard.env'),
+      "export HSTACK_SHOPIFY_TOTP_SECRET='CSSECRET23456789'\n",
+      'utf8'
+    );
+    assert.deepEqual(loadTotpSecret({ LOCALAPPDATA: fakeLocalAppData }), {
+      raw: 'CSSECRET23456789',
+      source: join(dir, 'cs-dashboard.env'),
+    });
+
+    writeFileSync(
+      join(dir, 'shopify-totp.secret'),
+      '# shopify secret\n\nFILESECRET234567\n',
+      'utf8'
+    );
+    assert.deepEqual(loadTotpSecret({ LOCALAPPDATA: fakeLocalAppData }), {
+      raw: 'FILESECRET234567',
+      source: join(dir, 'shopify-totp.secret'),
+    });
+
+    assert.deepEqual(
+      loadTotpSecret({
+        LOCALAPPDATA: fakeLocalAppData,
+        HSTACK_SHOPIFY_TOTP_SECRET: 'ENVSECRET2345678',
+      }),
+      {
+        raw: 'ENVSECRET2345678',
+        source: 'env:HSTACK_SHOPIFY_TOTP_SECRET',
+      }
+    );
+  } finally {
+    rmSync(fakeLocalAppData, { recursive: true, force: true });
+  }
+});
+
+test('pickAuthPageId prefers verification challenge tabs and supports explicit pageId', () => {
+  const pages = [
+    '## Pages',
+    '1: Help Scout (https://secure.helpscout.net/conversation/123) [selected]',
+    '2: production · Home · Shopify (https://admin.shopify.com/store/production-ykwcxpee)',
+    '3: Verify your identity (https://admin.shopify.com/challenges/user_verification)',
+  ].join('\n');
+
+  assert.deepEqual(pickAuthPageId(pages), {
+    pageId: 3,
+    origin: 'https://admin.shopify.com',
+  });
+
+  assert.deepEqual(pickAuthPageId(pages, '2'), { pageId: 2 });
+  assert.equal(pickAuthPageId('1: Example (https://example.com)'), null);
+});

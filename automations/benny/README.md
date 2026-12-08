@@ -1,6 +1,6 @@
 # Benny
 
-Benny handles support requests from Help Scout. The configured watcher claims an authorized request and launches a workspace runner for intake, reproduction, and verification. Benny uses the shared Bug fix playbook directly, with Chrome DevTools MCP on the approved ticket-linked storefront for storefront-only symptoms, or with local or isolated staging checks when the selected route needs them. Browser-local overrides can verify a frontend candidate on the original theme. The manual entry points below also support a selected ticket.
+Benny handles support requests from Help Scout. The watcher launches a coordinator that owns reproduction, browser verification and publication. For shared-source repairs the coordinator uses separate investigation and implementation workers in an isolated worktree. Browser checks use Chrome DevTools MCP on the approved storefront, with local or staging verification when required. The manual entry points below also support a selected ticket.
 
 1. Run `hstack-setup-benny` once for the workspace. Prepare a workspace-owned configuration from the [example](templates/configuration.example.json).
 2. Run `hstack-triage-issue-reports` with an open Help Scout conversation and the configuration path.
