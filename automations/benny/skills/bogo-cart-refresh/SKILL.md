@@ -31,7 +31,7 @@ A skill cannot watch app installs by itself. This skill is the check run by the 
 
 Open the approved storefront and read `window.Shopify.theme.schema_name`, `window.Shopify.theme.version`, and `window._wizz.cart_type`. Probe the live hooks in order:
 
-- `typeof window.cart?.getCart === "function"` — Palo Alto and similar themes that expose a cart controller. See [references/palo-alto.md](references/palo-alto.md).
+- `typeof window.cart?.getCart === "function"` — Palo Alto and similar themes that expose a cart controller. See [references/theme-hooks.md](references/theme-hooks.md).
 - `typeof window.WizzAjaxCart?.refreshAjaxCart === "function"` — the app's generic updater, usable as a fallback.
 - Otherwise inspect the theme assets for the cart drawer controller (search for the cart `section_id` fetch, `openCartDrawer`, and the drawer header).
 
@@ -66,8 +66,8 @@ Build the payload from the detected path:
 
 Record the shop, theme name and version, previous `customScript`, the exact saved payload, the verification observation, and the rollback value in the private run result. Report only the sanitized outcome on the owned note.
 
-## Known themes
+## Known theme hooks
 
 | Theme | Hook | Reference |
 | --- | --- | --- |
-| Palo Alto (`Palo Alto`, `.cart-drawer__head`) | `window.cart.getCart()` | [references/palo-alto.md](references/palo-alto.md) |
+| Palo Alto | `window.cart.getCart()` | [references/theme-hooks.md](references/theme-hooks.md) |

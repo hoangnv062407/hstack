@@ -1,8 +1,12 @@
-# Palo Alto (BOGO+ cart refresh)
+# Theme cart refresh hooks
+
+Verified per-theme cart refresh hooks for the BOGO+ Custom Cart Refresh Script. Add a section per theme after it is observed on the merchant storefront.
+
+## Palo Alto
 
 Observed on `refinednaturals.co.za` (Refined Naturals), Palo Alto `5.6.0`, `cart_type: "drawer"`, 2026-12-09.
 
-## DOM and controller
+### DOM and controller
 
 - Cart drawer: `#cart-drawer` (`div.cart-drawer`, open state `is-open`), lazy-mounted on open.
 - Drawer header: `.cart-drawer__head` (there is no `.cart-drawer__header`).
@@ -12,7 +16,7 @@ Observed on `refinednaturals.co.za` (Refined Naturals), Palo Alto `5.6.0`, `cart
   `getCart()` fetches `<root>cart_url?section_id=api-cart-items`, then `build()` replaces the items, price, totals and count and calls `openCartDrawer()`.
 - App fallback: `window.WizzAjaxCart.refreshAjaxCart()`.
 
-## Payload
+### Payload
 
 Saved to `wizz_custom.cart_refresh_script`; injected as `window._wizzCustomCartScript` and executed with `new Function("PAGE", script)`.
 
@@ -78,7 +82,7 @@ Saved to `wizz_custom.cart_refresh_script`; injected as `window._wizzCustomCartS
 })();
 ```
 
-## Verification notes
+### Verification notes
 
 - Reload the storefront and check `window._wizzCustomCartScript` equals the saved payload.
 - `new Function("PAGE", window._wizzCustomCartScript)("product")` must not throw; the drawer quantity/total/items refresh and the drawer opens.
