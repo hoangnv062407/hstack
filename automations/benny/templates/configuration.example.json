@@ -1,7 +1,15 @@
 {
   "repository": {
     "github": "OWNER/REPO",
-    "baseBranch": "main"
+    "baseBranch": "main",
+    "localPath": "REPO"
+  },
+  "worktree": {
+    "root": ".benny-worktrees",
+    "packageManager": "npm",
+    "installCommand": "npm ci",
+    "buildCommand": "npm run build",
+    "overrideAssets": []
   },
   "helpScout": {
     "origin": "https://secure.helpscout.net",

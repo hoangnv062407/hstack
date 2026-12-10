@@ -6,6 +6,7 @@ import { basename, extname, isAbsolute, join, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { renderTicketQuery } from './ticket-queries.mjs';
 import { recordStage, stageLabels } from './token-usage.mjs';
+import { validateConfig } from './preflight.mjs';
 
 const base = new URL('https://api.helpscout.net/v2/');
 const watchIntervalMs = 20000;
@@ -404,6 +405,135 @@ export async function resume(api, config, key) {
   if (!receipt.previousKey) return result;
   const { current: previous } = await ownedNote(api, config, receipt.previousKey);
   return { ...result, previousKey: receipt.previousKey, previousProgress: previous.body };
+}
+
+export async function fetchAttachments(api, config, key, outDir, { ids, includeOwn = false } = {}) {
+  const { conversation, ownNote, history } = await ownedNote(api, config, key);
+  let targetDir;
+  if (outDir !== undefined && outDir !== null) {
+    if (!isAbsolute(outDir)) throw new Error('Provide an absolute output directory path for attachments.');
+    targetDir = outDir;
+  } else {
+    const rawRoot = config.rawDir ?? runDirectories(resolveRunsDir(config.stateDir, config.runsDir), key).rawDir;
+    targetDir = join(rawRoot, 'attachments');
+  }
+  const wantedIds = ids?.length ? new Set(ids.map(value => String(value))) : null;
+  const queue = [];
+  for (const thread of history) {
+    if (!includeOwn && !wantedIds && String(thread.id) === ownNote) continue;
+    for (const att of thread._embedded?.attachments ?? []) {
+      const attId = String(att.id);
+      if (wantedIds && !wantedIds.has(attId)) continue;
+      queue.push({ threadId: String(thread.id), att });
+    }
+  }
+  await mkdir(targetDir, { recursive: true, mode: 0o700 });
+  const downloaded = [];
+  for (const { threadId, att } of queue) {
+    const attId = id(att.id);
+    const payload = await (await api(`conversations/${conversation}/attachments/${attId}/data`)).json();
+    if (typeof payload?.data !== 'string') {
+      throw new Error(`Help Scout did not return base64 data for attachment ${attId}.`);
+    }
+    const buffer = Buffer.from(payload.data, 'base64');
+    const safeName = String(att.filename || attId).replace(/[^A-Za-z0-9._-]/g, '_');
+    const filePath = join(targetDir, `${attId}-${safeName}`);
+    await writeFile(filePath, buffer, { mode: 0o600 });
+    downloaded.push({
+      id: attId,
+      threadId,
+      filename: att.filename ?? null,
+      mimeType: att.mimeType ?? null,
+      bytes: buffer.length,
+      path: filePath
+    });
+  }
+  return { key, conversation, outDir: targetDir, count: downloaded.length, attachments: downloaded };
+}
+
+export async function verifyNote(api, config, key) {
+  const { conversation, ownNote, history, current, marker } = await ownedNote(api, config, key);
+  const text = noteText(current);
+  const afterMarker = (current.body ?? '').replace(/^<p>/i, '').slice(marker.length);
+  let status = 'unknown';
+  let finalizing = false;
+  if (afterMarker.startsWith(finalizingLabel)) {
+    status = 'done';
+    finalizing = true;
+  } else {
+    for (const [statusKey, label] of progressLabels.entries()) {
+      if (afterMarker.startsWith(label)) {
+        status = statusKey;
+        break;
+      }
+    }
+  }
+  const headings = [
+    ['issue', 'Vấn đề'],
+    ['cause', 'Nguyên nhân'],
+    ['changes', 'Thay đổi'],
+    ['verification', 'Xác minh'],
+    ['remaining', 'Còn lại'],
+    ['links', 'Liên kết']
+  ];
+  const sections = headings
+    .filter(([, heading]) => (current.body ?? '').includes(`<strong>${heading}</strong>`))
+    .map(([name]) => name);
+  const attachments = (current._embedded?.attachments ?? []).map(a => ({
+    id: String(a.id),
+    filename: a.filename,
+    mimeType: a.mimeType,
+    size: a.size,
+    state: a.state
+  }));
+  const notice = marker + 'Thông báo hoàn thành.';
+  const mention = history.find(thread => thread.type === 'note' && noteText(thread).includes(notice));
+  return {
+    key,
+    conversation,
+    noteId: ownNote,
+    status,
+    finalizing,
+    textLength: text.length,
+    preview: text.slice(0, 300),
+    sections,
+    attachments,
+    completionMentionSent: Boolean(mention),
+    completionMentionNoteId: mention ? String(mention.id) : null
+  };
+}
+
+export async function bootstrap(api, config, key, { appIds = [], routesPath, configurationPath, workspace = process.cwd() } = {}) {
+  const resumed = await resume(api, config, key);
+  const marker = noteMarker(key);
+  let attachmentCount = 0;
+  for (const thread of resumed.history) {
+    if (thread.type === 'note' && (thread.body ?? '').replace(/^<p>/i, '').startsWith(marker)) continue;
+    attachmentCount += thread.attachments?.length ?? 0;
+  }
+  let candidates = appIds.filter(Boolean);
+  if (candidates.length === 0) {
+    const parsedApp = parseRequestTags(resumed.request).app;
+    if (parsedApp) candidates = [parsedApp];
+  }
+  let route = null;
+  if (routesPath) {
+    route = candidates.length > 0 ? await resolveAppRoute(routesPath, candidates) : null;
+  } else if (configurationPath) {
+    route = { app: candidates[0] ?? null, configuration: configurationPath };
+  }
+  let parsedConfig = null;
+  let preflight = null;
+  if (route?.configuration) {
+    parsedConfig = JSON.parse(await readFile(route.configuration, 'utf8'));
+    try {
+      validateConfig(route.configuration, { cwd: workspace });
+      preflight = { ok: true };
+    } catch (error) {
+      preflight = { ok: false, error: error.message };
+    }
+  }
+  return { ...resumed, attachmentCount, route, config: parsedConfig, preflight };
 }
 
 export async function sendCompletionMention(api, config, key) {
@@ -808,6 +938,13 @@ export function createDispatcher(env, { logDir } = {}) {
   const configuration = env.HSTACK_BENNY_CONFIGURATION;
   const routes = env.HSTACK_BENNY_APP_ROUTES;
   const args = JSON.parse(env.HSTACK_BENNY_RUNNER_ARGS ?? '[]');
+  const validEfforts = new Set(['low', 'medium', 'high']);
+  const defaultEffort = validEfforts.has(env.HSTACK_BENNY_EFFORT?.trim().toLowerCase())
+    ? env.HSTACK_BENNY_EFFORT.trim().toLowerCase()
+    : null;
+  const verifyEffort = validEfforts.has(env.HSTACK_BENNY_VERIFY_EFFORT?.trim().toLowerCase())
+    ? env.HSTACK_BENNY_VERIFY_EFFORT.trim().toLowerCase()
+    : defaultEffort;
   if (!executable || !isAbsolute(executable) || !cwd || !isAbsolute(cwd) ||
       !(routes ? isAbsolute(routes) : configuration && isAbsolute(configuration)) ||
       !Array.isArray(args) || args.some(arg => typeof arg !== 'string')) {
@@ -880,7 +1017,11 @@ export function createDispatcher(env, { logDir } = {}) {
       const result = await new Promise(resolve => {
         if (signal?.aborted) { resolve({ stopped: true }); return; }
         const output = log?.fd ?? 'ignore';
-        const runner = spawn(executable, [...args, prompt], {
+        const effort = mode === 'verify' ? verifyEffort : defaultEffort;
+        const runnerArgs = [...args];
+        if (effort && !runnerArgs.includes('--effort')) runnerArgs.push('--effort', effort);
+        runnerArgs.push(prompt);
+        const runner = spawn(executable, runnerArgs, {
           cwd,
           env: {
             ...env,
@@ -1002,6 +1143,27 @@ async function main([command, key, ...otherArgs]) {
   }
   if (command === 'intake') result = await intake(api, config);
   else if (command === 'resume') result = await resume(api, config, key);
+  else if (command === 'bootstrap') {
+    result = await bootstrap(api, config, key, {
+      appIds: otherArgs,
+      routesPath: env.HSTACK_BENNY_APP_ROUTES,
+      configurationPath: env.HSTACK_BENNY_CONFIGURATION,
+      workspace: env.HSTACK_BENNY_WORKSPACE || process.cwd()
+    });
+  } else if (command === 'attachments') {
+    let outDir;
+    let ids;
+    let includeOwn = false;
+    for (let i = 0; i < otherArgs.length; i++) {
+      const arg = otherArgs[i];
+      if (arg === '--include-own') includeOwn = true;
+      else if (arg === '--ids' && otherArgs[i + 1]) ids = otherArgs[++i].split(',').map(v => v.trim()).filter(Boolean);
+      else if (arg.startsWith('--ids=')) ids = arg.slice(6).split(',').map(v => v.trim()).filter(Boolean);
+      else if (!arg.startsWith('-') && outDir === undefined) outDir = arg;
+      else throw new Error('Usage: helpscout-intake.mjs attachments KEY [OUTDIR] [--ids ID1,ID2] [--include-own]');
+    }
+    result = await fetchAttachments(api, { ...config, rawDir: env.HSTACK_BENNY_RAW_DIR }, key, outDir, { ids, includeOwn });
+  } else if (command === 'verify-note' && otherArgs.length === 0) result = await verifyNote(api, config, key);
   else if (command === 'stage') result = await updateStage(api, config, key, otherArgs[0], otherArgs[1]);
   else if (command === 'attach' && otherArgs.length === 1) result = await attachEvidence(api, config, key, otherArgs[0]);
   else if (command === 'mention' && otherArgs.length === 0) result = await sendCompletionMention(api, config, key);
@@ -1012,7 +1174,7 @@ async function main([command, key, ...otherArgs]) {
     const evidenceFiles = evidenceDir ? await readdir(evidenceDir).catch(() => []) : [];
     const pendingEvidence = evidenceFiles.some(name => !name.startsWith('.'));
     result = await update(api, { ...config, pendingEvidence }, key, JSON.parse(Buffer.concat(chunks).toString('utf8')));
-  } else throw new Error('Usage: helpscout-intake.mjs watch | intake | resume KEY | stage KEY PHASE DETAIL | attach KEY FILE | mention KEY | update KEY (JSON on stdin) | route [APP_ID...]');
+  } else throw new Error('Usage: helpscout-intake.mjs watch | intake | resume KEY | bootstrap KEY [APP_ID...] | attachments KEY [OUTDIR] [--ids ID1,ID2] [--include-own] | verify-note KEY | stage KEY PHASE DETAIL | attach KEY FILE | mention KEY | update KEY (JSON on stdin) | route [APP_ID...]');
   console.log(JSON.stringify(result));
 }
 

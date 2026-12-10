@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { appendFileSync, mkdirSync } from 'node:fs';
+import { appendFileSync, closeSync, mkdirSync, openSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { createInterface } from 'node:readline';
 import { isAbsolute, join } from 'node:path';
@@ -32,6 +32,7 @@ const runDir = isTicketRun
     : join(runsDir, key))
   : null;
 const logDir = runDir ? join(runDir, 'chrome-consent') : join(stateDir, 'chrome-consent');
+const consentLockPath = join(stateDir, 'chrome-consent.lock');
 const prefix = isTicketRun ? key : 'session';
 const logPath = join(logDir, `${prefix}-${started}-${process.pid}.jsonl`);
 const waiting = [];
@@ -39,6 +40,8 @@ const startupRequests = new Map();
 let phase = 'idle';
 let consent;
 let consentTimer;
+let lockTimer;
+let holdsConsentLock = false;
 let timeout;
 let probe;
 let attempt = 0;
@@ -86,8 +89,56 @@ function stopConsent() {
   if (active && active.exitCode === null && active.signalCode === null) active.kill();
 }
 
+function isPidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code === 'EPERM';
+  }
+}
+
+function tryAcquireConsentLock() {
+  mkdirSync(stateDir, { recursive: true });
+  for (let pass = 0; pass < 2; pass++) {
+    try {
+      const fd = openSync(consentLockPath, 'wx');
+      try {
+        writeFileSync(fd, JSON.stringify({ pid: process.pid, at: Date.now(), key: key ?? null }));
+      } finally {
+        closeSync(fd);
+      }
+      holdsConsentLock = true;
+      return true;
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+      if (pass === 1) return false;
+      let stale = false;
+      try {
+        const owner = JSON.parse(readFileSync(consentLockPath, 'utf8'));
+        stale = !isPidAlive(owner?.pid) || Date.now() - Number(owner?.at) > 65000;
+      } catch {
+        stale = true;
+      }
+      if (!stale) return false;
+      try { unlinkSync(consentLockPath); } catch {}
+    }
+  }
+  return false;
+}
+
+function releaseConsentLock() {
+  clearTimeout(lockTimer);
+  lockTimer = undefined;
+  if (!holdsConsentLock) return;
+  holdsConsentLock = false;
+  try { unlinkSync(consentLockPath); } catch {}
+}
+
 function fail(stage, summary, originalResponse) {
   clearTimeout(timeout);
+  releaseConsentLock();
   log(stage, { summary, dialogFound, allowInvoked });
   const failedProbe = probe;
   phase = 'idle';
@@ -118,8 +169,30 @@ function connect() {
   forward(probe.line);
 }
 
-function startConsent() {
+function acquireConsentLockAndStart() {
   phase = 'waiting';
+  if (tryAcquireConsentLock()) {
+    spawnConsentHelper();
+    return;
+  }
+  log('consent_lock_waiting');
+  const lockDeadline = Date.now() + 70000;
+  const poll = () => {
+    if (phase !== 'waiting') return;
+    if (tryAcquireConsentLock()) {
+      spawnConsentHelper();
+      return;
+    }
+    if (Date.now() >= lockDeadline) {
+      fail('consent_lock_timeout', 'Timed out waiting for another Chrome remote-debugging consent handshake to finish.');
+      return;
+    }
+    lockTimer = setTimeout(poll, 200);
+  };
+  lockTimer = setTimeout(poll, 200);
+}
+
+function spawnConsentHelper() {
   log('helper_started', { mcpPid: server.pid });
   const currentConsent = spawn('powershell.exe', [
     '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', helper,
@@ -169,7 +242,7 @@ input.on('line', line => {
     return;
   }
   waiting.push({ message, line });
-  if (phase === 'idle') startConsent();
+  if (phase === 'idle') acquireConsentLockAndStart();
 });
 output.on('line', line => {
   const message = parse(line);
@@ -191,6 +264,7 @@ output.on('line', line => {
     return;
   }
   clearTimeout(timeout);
+  releaseConsentLock();
   phase = 'ready';
   log('list_pages_ok', { dialogFound, allowInvoked });
   if (probe.original) reply(line);
@@ -213,9 +287,11 @@ server.on('error', error => {
 });
 server.on('close', (code, signal) => {
   clearTimeout(timeout);
+  releaseConsentLock();
   log('mcp_exit', { code, signal, pendingMethods: [...startupRequests.values()] });
   stopConsent();
   input.close();
   process.stdin.pause();
   process.exitCode = code ?? 1;
 });
+process.once('exit', releaseConsentLock);

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
-import { attachEvidence, createClient, createDispatcher, dispatchAndVerify, intake, resolveAppRoute, resume, sendCompletionMention, update, updateStage, watch } from '../scripts/helpscout-intake.mjs';
+import { attachEvidence, bootstrap, createClient, createDispatcher, dispatchAndVerify, fetchAttachments, intake, resolveAppRoute, resume, sendCompletionMention, update, updateStage, verifyNote, watch } from '../scripts/helpscout-intake.mjs';
 
 test('acknowledges one authorized note, resumes its full history and updates only the receipt-owned note', async () => {
   const since = '2026-11-20T00:00:00Z';
@@ -770,4 +770,139 @@ test('staggers simultaneous runner spawns by HSTACK_BENNY_SPAWN_STAGGER_MS', asy
   const ts2 = Number(log2.match(/\n(\d{13})\r?\n/)?.[1]);
   assert.ok(Number.isFinite(ts1) && Number.isFinite(ts2), 'expected runner timestamps');
   assert.ok(Math.abs(ts2 - ts1) >= 90, `expected stagger >= 90ms, got ${Math.abs(ts2 - ts1)}ms`);
+});
+
+test('fetchAttachments downloads non-own attachments, filters by ids, and rejects relative outDir', async () => {
+  const stateDir = await mkdtemp(join(tmpdir(), 'hstack-hs-att-'));
+  const outDir = await mkdtemp(join(tmpdir(), 'hstack-hs-att-out-'));
+  const key = '10-22';
+  await writeFile(join(stateDir, `${key}.json`), JSON.stringify({
+    conversation: '10', mailbox: '4', ownNote: '88', source: '22', originalSource: '22'
+  }));
+  const history = [
+    {
+      id: 20, type: 'customer', body: 'Need help',
+      _embedded: { attachments: [{ id: 101, filename: 'screen shot (1).png', mimeType: 'image/png' }] }
+    },
+    {
+      id: 22, type: 'note', body: '<p>[hstack] check</p>',
+      createdBy: { type: 'user', id: 5, first: 'Op', last: 'One' },
+      _embedded: { attachments: [{ id: 102, filename: 'clip.mp4', mimeType: 'video/mp4' }] }
+    },
+    {
+      id: 88, type: 'note', body: 'Hstack · 10-22 · Đang xử lý.',
+      _embedded: { attachments: [{ id: 103, filename: 'own.png', mimeType: 'image/png' }] }
+    }
+  ];
+  const api = async rawUrl => {
+    const url = String(rawUrl).replace('https://api.helpscout.net/v2/', '');
+    if (url === 'conversations/10') return Response.json({ id: 10, mailboxId: 4, subject: 'Test' });
+    if (url === 'conversations/10/threads') return Response.json({ _embedded: { threads: history } });
+    if (url === 'conversations/10/attachments/101/data') {
+      return Response.json({ data: Buffer.from('png-bytes').toString('base64') });
+    }
+    if (url === 'conversations/10/attachments/102/data') {
+      return Response.json({ data: Buffer.from('mp4-bytes').toString('base64') });
+    }
+    throw new Error(`Unexpected url: ${rawUrl}`);
+  };
+
+  await assert.rejects(() => fetchAttachments(api, { mailbox: 4, stateDir }, key, 'relative/dir'), /absolute/);
+
+  const all = await fetchAttachments(api, { mailbox: 4, stateDir }, key, outDir);
+  assert.equal(all.count, 2);
+  assert.deepEqual(all.attachments.map(a => a.id), ['101', '102']);
+  assert.equal(await readFile(all.attachments[0].path, 'utf8'), 'png-bytes');
+  assert.match(all.attachments[0].path, /101-screen_shot__1_\.png$/);
+
+  const filteredDir = join(outDir, 'filtered');
+  const filtered = await fetchAttachments(api, { mailbox: 4, stateDir }, key, filteredDir, { ids: ['102'] });
+  assert.equal(filtered.count, 1);
+  assert.equal(filtered.attachments[0].id, '102');
+});
+
+test('verifyNote parses status, sections, attachments, and completion mention', async () => {
+  const stateDir = await mkdtemp(join(tmpdir(), 'hstack-hs-verify-'));
+  const key = '10-22';
+  await writeFile(join(stateDir, `${key}.json`), JSON.stringify({
+    conversation: '10', mailbox: '4', ownNote: '88', source: '22', originalSource: '22'
+  }));
+  const history = [
+    { id: 22, type: 'note', body: '<p>[hstack] check</p>' },
+    {
+      id: 88, type: 'note',
+      body: 'Hstack · 10-22 · Đã hoàn thành. Đã sửa xong.<br><br><strong>Vấn đề</strong><br>Lỗi A<br><br><strong>Xác minh</strong><br>OK',
+      _embedded: { attachments: [{ id: 501, filename: 'sau-sua.png', mimeType: 'image/png', size: 1234, state: 'valid' }] }
+    },
+    { id: 89, type: 'note', body: '@op Hstack · 10-22 · Thông báo hoàn thành.' }
+  ];
+  const api = async rawUrl => {
+    const url = String(rawUrl).replace('https://api.helpscout.net/v2/', '');
+    if (url === 'conversations/10') return Response.json({ id: 10, mailboxId: 4, subject: 'Test' });
+    if (url === 'conversations/10/threads') return Response.json({ _embedded: { threads: history } });
+    throw new Error(`Unexpected url: ${rawUrl}`);
+  };
+  const info = await verifyNote(api, { mailbox: 4, stateDir }, key);
+  assert.equal(info.status, 'done');
+  assert.equal(info.finalizing, false);
+  assert.deepEqual(info.sections, ['issue', 'verification']);
+  assert.equal(info.attachments.length, 1);
+  assert.equal(info.completionMentionSent, true);
+  assert.equal(info.completionMentionNoteId, '89');
+});
+
+test('bootstrap combines resume, route resolution, config, and non-throwing preflight', async () => {
+  const stateDir = await mkdtemp(join(tmpdir(), 'hstack-hs-boot-'));
+  const workspace = await mkdtemp(join(tmpdir(), 'hstack-hs-ws-'));
+  const key = '10-22';
+  await writeFile(join(stateDir, `${key}.json`), JSON.stringify({
+    conversation: '10', mailbox: '4', ownNote: '88', source: '22', originalSource: '22'
+  }));
+  await mkdir(join(workspace, 'docs'), { recursive: true });
+  await writeFile(join(workspace, 'docs', 'map.md'), '# map');
+  const validConfigPath = join(workspace, 'app-ok.json');
+  await writeFile(validConfigPath, JSON.stringify({
+    repository: { github: 'vinceagapi/bogo-plus', baseBranch: 'main', localPath: 'bogo-plus' },
+    helpScout: { origin: 'https://secure.helpscout.net', mailbox: 'WizzCommerce Help' },
+    staging: {
+      origin: 'https://staging.example.com',
+      marker: { selector: '[data-env]', attribute: 'data-env', value: 'staging' },
+      featureMap: 'docs/map.md'
+    }
+  }));
+  const brokenConfigPath = join(workspace, 'app-broken.json');
+  await writeFile(brokenConfigPath, JSON.stringify({
+    repository: { github: 'vinceagapi/snap-cod', baseBranch: 'main' },
+    helpScout: { origin: 'https://secure.helpscout.net', mailbox: 'WizzCommerce Help' },
+    staging: {
+      origin: 'https://staging.example.com',
+      marker: { selector: '[data-env]', attribute: 'data-env', value: 'staging' },
+      featureMap: 'docs/missing.md'
+    }
+  }));
+  const routesPath = join(workspace, 'routes.json');
+  await writeFile(routesPath, JSON.stringify({ 'bogo-plus': validConfigPath, 'snap-cod': brokenConfigPath }));
+
+  const history = [
+    { id: 20, type: 'customer', body: 'Broken', _embedded: { attachments: [{ id: 1, filename: 'a.png', mimeType: 'image/png' }] } },
+    { id: 22, type: 'note', body: '<p>[hstack] [bogo-plus] please check</p>', createdBy: { type: 'user', id: 5, first: 'Op', last: 'One' } },
+    { id: 88, type: 'note', body: 'Hstack · 10-22 · Đang xử lý.', _embedded: { attachments: [{ id: 2, filename: 'b.png', mimeType: 'image/png' }] } }
+  ];
+  const api = async rawUrl => {
+    const url = String(rawUrl).replace('https://api.helpscout.net/v2/', '');
+    if (url === 'conversations/10') return Response.json({ id: 10, mailboxId: 4, subject: 'Bogo issue' });
+    if (url === 'conversations/10/threads') return Response.json({ _embedded: { threads: history } });
+    throw new Error(`Unexpected url: ${rawUrl}`);
+  };
+
+  const okResult = await bootstrap(api, { mailbox: 4, stateDir }, key, { routesPath, workspace });
+  assert.equal(okResult.attachmentCount, 1);
+  assert.equal(okResult.route.app, 'bogo-plus');
+  assert.equal(okResult.config.repository.localPath, 'bogo-plus');
+  assert.deepEqual(okResult.preflight, { ok: true });
+
+  const brokenResult = await bootstrap(api, { mailbox: 4, stateDir }, key, { appIds: ['snap-cod'], routesPath, workspace });
+  assert.equal(brokenResult.route.app, 'snap-cod');
+  assert.equal(brokenResult.preflight.ok, false);
+  assert.match(brokenResult.preflight.error, /ENOENT|missing\.md/);
 });

@@ -63,6 +63,8 @@ async function runWorker(role, worktree, model) {
     '--allowedTools', tools, '--permission-mode', 'default', '--settings', JSON.stringify(settings)
   ];
   if (model) args.push('--model', model);
+  const workerEffort = process.env.HSTACK_BENNY_WORKER_EFFORT?.trim().toLowerCase() || 'high';
+  if (['low', 'medium', 'high'].includes(workerEffort)) args.push('--effort', workerEffort);
   const assignment = role === 'investigate' ? 'read-only investigation' : 'implementation';
   args.push('--', `You are Benny's ${assignment} delegate.\n\n${brief}`);
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(?:HELPSCOUT_|HSTACK_HELPSCOUT_)/i.test(key)));

@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { createHmac } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 
@@ -118,10 +118,19 @@ export function loadTotpSecret(env = process.env, { repoEnvPath } = {}) {
     return { raw: fromEnv, source: 'env:HSTACK_SHOPIFY_TOTP_SECRET' };
   }
 
-  const defaultRepoEnv = resolve(fileURLToPath(new URL('../../../.env', import.meta.url)));
   const envCandidates = [];
   if (env.HSTACK_ENV_FILE?.trim()) envCandidates.push(resolve(env.HSTACK_ENV_FILE.trim()));
-  if (repoEnvPath !== null) envCandidates.push(repoEnvPath ? resolve(repoEnvPath) : defaultRepoEnv);
+  if (repoEnvPath === undefined) {
+    let dir = dirname(fileURLToPath(import.meta.url));
+    for (let i = 0; i < 6 && dir; i++) {
+      envCandidates.push(join(dir, '.env'));
+      const parent = dirname(dir);
+      if (parent === dir) break;
+      dir = parent;
+    }
+  } else if (repoEnvPath !== null) {
+    envCandidates.push(resolve(repoEnvPath));
+  }
   if (env.HSTACK_BENNY_WORKSPACE?.trim()) envCandidates.push(join(env.HSTACK_BENNY_WORKSPACE.trim(), 'hstack', '.env'));
 
   for (const candidatePath of new Set(envCandidates)) {

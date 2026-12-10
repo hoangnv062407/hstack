@@ -39,7 +39,18 @@ if ($Action -eq 'schedule') {
 }
 
 $manifest = Join-Path $PSScriptRoot '..\..\..\.claude-plugin\plugin.json'
-$repoEnv = Join-Path $PSScriptRoot '..\..\..\.env'
+function Find-RepoEnv($startDir) {
+  $dir = $startDir
+  for ($i = 0; $i -lt 6 -and $dir; $i++) {
+    $candidate = Join-Path $dir '.env'
+    if (Test-Path -LiteralPath $candidate -PathType Leaf) { return $candidate }
+    $parent = Split-Path -Path $dir -Parent
+    if ($parent -eq $dir) { break }
+    $dir = $parent
+  }
+  return ''
+}
+$repoEnv = Find-RepoEnv $PSScriptRoot
 $envFileExplicit = $PSBoundParameters.ContainsKey('EnvFile')
 $credentialsExplicit = $PSBoundParameters.ContainsKey('CredentialsEnvFile')
 
@@ -65,7 +76,7 @@ function Find-Watcher($receipt) {
 function Resolve-LaunchSettings($receipt) {
   $chosenEnv = if ($envFileExplicit) {
     $EnvFile
-  } elseif (Test-Path -LiteralPath $repoEnv -PathType Leaf) {
+  } elseif ($repoEnv -and (Test-Path -LiteralPath $repoEnv -PathType Leaf)) {
     $repoEnv
   } elseif ($receipt -and $receipt.EnvFile -and (Test-Path -LiteralPath $receipt.EnvFile -PathType Leaf)) {
     $receipt.EnvFile
@@ -77,7 +88,9 @@ function Resolve-LaunchSettings($receipt) {
   }
   $chosenCredentials = $CredentialsEnvFile
   if (-not $credentialsExplicit) {
-    if ($receipt -and $receipt.PSObject.Properties['CredentialsEnvFile']) {
+    if ($repoEnv -and $chosenEnv -eq $repoEnv) {
+      $chosenCredentials = ''
+    } elseif ($receipt -and $receipt.PSObject.Properties['CredentialsEnvFile']) {
       $chosenCredentials = $receipt.CredentialsEnvFile
     } else {
       $defaultCredentials = Join-Path $runDir 'cs-dashboard.env'

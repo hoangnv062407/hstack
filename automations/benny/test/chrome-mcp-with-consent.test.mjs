@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { existsSync } from 'node:fs';
 import { copyFile, mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -156,4 +157,82 @@ test('retries after a transient rejected WebSocket preflight', {
   assert.ok(failed);
   assert.match(failed.summary, /403/);
   assert.ok(events.find(event => event.event === 'list_pages_ok'));
+});
+
+test('serializes concurrent consent handshakes and reclaims stale locks', {
+  skip: process.platform !== 'win32', timeout: 20000
+}, async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'hstack-chrome-consent-lock-'));
+  const wrapper = join(dir, 'chrome-mcp-with-consent.mjs');
+  const entry = join(dir, 'test-server.mjs');
+  await copyFile(new URL('../scripts/chrome-mcp-with-consent.mjs', import.meta.url), wrapper);
+  await writeFile(join(dir, 'allow-chrome-debugging.ps1'), `
+    param([int]$WaitSeconds, [int]$RequestProcessId, [switch]$SignalReady)
+    Start-Sleep -Milliseconds 300
+    '{"code":"CONSENT_READY","sessionId":2,"visibleWindowCount":1}'
+    Start-Sleep -Seconds 2
+  `);
+  await writeFile(entry, `
+    import { createInterface } from 'node:readline';
+    for await (const line of createInterface({ input: process.stdin })) {
+      const request = JSON.parse(line);
+      const name = request.params?.name ?? request.method;
+      console.log(JSON.stringify({ jsonrpc: '2.0', id: request.id, result: {
+        isError: false, content: [{ type: 'text', text: name }]
+      } }));
+    }
+  `);
+  await writeFile(join(dir, 'chrome-consent.lock'), JSON.stringify({ pid: 99999999, at: Date.now() }));
+
+  const spawnClient = key => {
+    const child = spawn(process.execPath, [wrapper, entry, '--autoConnect'], {
+      cwd: dir, env: { ...process.env, HSTACK_HELPSCOUT_STATE_DIR: dir, HSTACK_BENNY_REQUEST_KEY: key },
+      stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true
+    });
+    t.after(() => child.kill());
+    return child;
+  };
+
+  const c1 = spawnClient('10-31');
+  const c2 = spawnClient('10-32');
+
+  const drive = async child => {
+    const closed = once(child, 'close');
+    const output = createInterface({ input: child.stdout });
+    const replies = [];
+    for (const [id, method, params] of [
+      [1, 'initialize', undefined],
+      [2, 'tools/list', undefined],
+      [3, 'tools/call', { name: 'list_pages' }],
+    ]) {
+      child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, ...(params ? { params } : {}) }) + '\n');
+    }
+    for await (const line of output) {
+      replies.push(JSON.parse(line));
+      if (replies.length === 3) break;
+    }
+    child.stdin.end();
+    assert.equal((await closed)[0], 0);
+    assert.deepEqual(replies.map(r => r.result.isError), [false, false, false]);
+  };
+
+  await Promise.all([drive(c1), drive(c2)]);
+  assert.equal(existsSync(join(dir, 'chrome-consent.lock')), false);
+
+  const readEvents = async key => {
+    const logs = join(dir, 'runs', key, 'chrome-consent');
+    const [name] = await readdir(logs);
+    return (await readFile(join(logs, name), 'utf8')).trim().split('\n').map(JSON.parse);
+  };
+
+  const e1 = await readEvents('10-31');
+  const e2 = await readEvents('10-32');
+  const span = events => ({
+    start: Date.parse(events.find(e => e.event === 'helper_started').at),
+    end: Date.parse(events.find(e => e.event === 'list_pages_ok').at),
+  });
+  const s1 = span(e1);
+  const s2 = span(e2);
+  const [first, second] = s1.start <= s2.start ? [s1, s2] : [s2, s1];
+  assert.ok(second.start >= first.end, `Expected serialized handshakes, got ${JSON.stringify({ first, second })}`);
 });
