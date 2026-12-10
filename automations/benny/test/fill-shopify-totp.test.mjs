@@ -50,14 +50,14 @@ test('loadTotpSecret follows priority: env > shopify-totp.secret > cs-dashboard.
     const dir = join(fakeLocalAppData, 'hstack-helpscout');
     mkdirSync(dir, { recursive: true });
 
-    assert.equal(loadTotpSecret({ LOCALAPPDATA: fakeLocalAppData }), null);
+    assert.equal(loadTotpSecret({ LOCALAPPDATA: fakeLocalAppData }, { repoEnvPath: null }), null);
 
     writeFileSync(
       join(dir, 'watch.env'),
       '# comment\nHSTACK_SHOPIFY_TOTP_SECRET="WATCHSECRET23456"\n',
       'utf8'
     );
-    assert.deepEqual(loadTotpSecret({ LOCALAPPDATA: fakeLocalAppData }), {
+    assert.deepEqual(loadTotpSecret({ LOCALAPPDATA: fakeLocalAppData }, { repoEnvPath: null }), {
       raw: 'WATCHSECRET23456',
       source: join(dir, 'watch.env'),
     });
@@ -67,7 +67,7 @@ test('loadTotpSecret follows priority: env > shopify-totp.secret > cs-dashboard.
       "export HSTACK_SHOPIFY_TOTP_SECRET='CSSECRET23456789'\n",
       'utf8'
     );
-    assert.deepEqual(loadTotpSecret({ LOCALAPPDATA: fakeLocalAppData }), {
+    assert.deepEqual(loadTotpSecret({ LOCALAPPDATA: fakeLocalAppData }, { repoEnvPath: null }), {
       raw: 'CSSECRET23456789',
       source: join(dir, 'cs-dashboard.env'),
     });
@@ -77,16 +77,19 @@ test('loadTotpSecret follows priority: env > shopify-totp.secret > cs-dashboard.
       '# shopify secret\n\nFILESECRET234567\n',
       'utf8'
     );
-    assert.deepEqual(loadTotpSecret({ LOCALAPPDATA: fakeLocalAppData }), {
+    assert.deepEqual(loadTotpSecret({ LOCALAPPDATA: fakeLocalAppData }, { repoEnvPath: null }), {
       raw: 'FILESECRET234567',
       source: join(dir, 'shopify-totp.secret'),
     });
 
     assert.deepEqual(
-      loadTotpSecret({
-        LOCALAPPDATA: fakeLocalAppData,
-        HSTACK_SHOPIFY_TOTP_SECRET: 'ENVSECRET2345678',
-      }),
+      loadTotpSecret(
+        {
+          LOCALAPPDATA: fakeLocalAppData,
+          HSTACK_SHOPIFY_TOTP_SECRET: 'ENVSECRET2345678',
+        },
+        { repoEnvPath: null }
+      ),
       {
         raw: 'ENVSECRET2345678',
         source: 'env:HSTACK_SHOPIFY_TOTP_SECRET',
@@ -94,6 +97,35 @@ test('loadTotpSecret follows priority: env > shopify-totp.secret > cs-dashboard.
     );
   } finally {
     rmSync(fakeLocalAppData, { recursive: true, force: true });
+  }
+});
+
+test('loadTotpSecret reads repo .env and HSTACK_ENV_FILE before LOCALAPPDATA fallback', () => {
+  const root = mkdtempSync(join(tmpdir(), 'totp-repo-env-'));
+  try {
+    const localAppData = join(root, 'local');
+    const stateDir = join(localAppData, 'hstack-helpscout');
+    mkdirSync(stateDir, { recursive: true });
+    writeFileSync(join(stateDir, 'shopify-totp.secret'), 'FILESECRET234567\n', 'utf8');
+
+    const repoEnv = join(root, '.env');
+    writeFileSync(repoEnv, 'HSTACK_SHOPIFY_TOTP_SECRET="REPOENVSECRET234"\n', 'utf8');
+    assert.deepEqual(loadTotpSecret({ LOCALAPPDATA: localAppData }, { repoEnvPath: repoEnv }), {
+      raw: 'REPOENVSECRET234',
+      source: repoEnv,
+    });
+
+    const explicitEnv = join(root, 'custom.env');
+    writeFileSync(explicitEnv, 'HSTACK_SHOPIFY_TOTP_SECRET="EXPLICITENV23456"\n', 'utf8');
+    assert.deepEqual(
+      loadTotpSecret({ LOCALAPPDATA: localAppData, HSTACK_ENV_FILE: explicitEnv }, { repoEnvPath: repoEnv }),
+      {
+        raw: 'EXPLICITENV23456',
+        source: explicitEnv,
+      }
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });
 

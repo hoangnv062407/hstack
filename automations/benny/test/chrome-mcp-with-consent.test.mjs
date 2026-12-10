@@ -84,3 +84,76 @@ for (const failure of [false, true]) {
     if (failure) assert.match(result.summary, /403/);
   });
 }
+
+test('retries after a transient rejected WebSocket preflight', {
+  skip: process.platform !== 'win32', timeout: 15000
+}, async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'hstack-chrome-consent-retry-'));
+  const wrapper = join(dir, 'chrome-mcp-with-consent.mjs');
+  const entry = join(dir, 'test-server.mjs');
+  await copyFile(new URL('../scripts/chrome-mcp-with-consent.mjs', import.meta.url), wrapper);
+  await writeFile(join(dir, 'allow-chrome-debugging.ps1'), `
+    param([int]$WaitSeconds, [int]$RequestProcessId, [switch]$SignalReady)
+    Start-Sleep -Milliseconds 250
+    '{"code":"CONSENT_READY","sessionId":2,"visibleWindowCount":1}'
+    Start-Sleep -Seconds 4
+  `);
+  await writeFile(entry, `
+    import { appendFileSync } from 'node:fs';
+    import { createInterface } from 'node:readline';
+    let listPagesCalls = 0;
+    for await (const line of createInterface({ input: process.stdin })) {
+      const request = JSON.parse(line);
+      const name = request.params?.name ?? request.method;
+      appendFileSync('calls.jsonl', JSON.stringify({ name, at: Date.now() }) + '\\n');
+      const isError = name === 'list_pages' && ++listPagesCalls === 1;
+      console.log(JSON.stringify({ jsonrpc: '2.0', id: request.id, result: {
+        isError, content: [{ type: 'text', text: isError ? 'Unexpected server response: 403' : name }]
+      } }));
+    }
+  `);
+  const child = spawn(process.execPath, [wrapper, entry, '--autoConnect'], {
+    cwd: dir, env: { ...process.env, HSTACK_HELPSCOUT_STATE_DIR: dir, HSTACK_BENNY_REQUEST_KEY: '10-23' },
+    stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true
+  });
+  t.after(() => child.kill());
+  const closed = once(child, 'close');
+  const output = createInterface({ input: child.stdout });
+  const iterator = output[Symbol.asyncIterator]();
+
+  async function nextReply() {
+    const { value, done } = await iterator.next();
+    assert.equal(done, false);
+    return JSON.parse(value);
+  }
+
+  child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize' }) + '\n');
+  child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' }) + '\n');
+  child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'list_pages' } }) + '\n');
+
+  const firstBatch = [await nextReply(), await nextReply(), await nextReply()];
+  assert.deepEqual(firstBatch.map(r => r.id), [1, 2, 3]);
+  assert.equal(firstBatch[2].result.isError, true);
+  assert.match(firstBatch[2].result.content[0].text, /403/);
+
+  child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'list_pages' } }) + '\n');
+  child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'click' } }) + '\n');
+
+  const secondBatch = [await nextReply(), await nextReply()];
+  assert.deepEqual(secondBatch.map(r => r.id), [4, 5]);
+  assert.deepEqual(secondBatch.map(r => r.result.isError), [false, false]);
+
+  child.stdin.end();
+  assert.equal((await closed)[0], 0);
+
+  const calls = (await readFile(join(dir, 'calls.jsonl'), 'utf8')).trim().split('\n').map(JSON.parse);
+  assert.deepEqual(calls.map(call => call.name), ['initialize', 'tools/list', 'list_pages', 'list_pages', 'click']);
+
+  const logs = join(dir, 'runs', '10-23', 'chrome-consent');
+  const [name] = await readdir(logs);
+  const events = (await readFile(join(logs, name), 'utf8')).trim().split('\n').map(JSON.parse);
+  const failed = events.find(event => event.event === 'list_pages_failed');
+  assert.ok(failed);
+  assert.match(failed.summary, /403/);
+  assert.ok(events.find(event => event.event === 'list_pages_ok'));
+});

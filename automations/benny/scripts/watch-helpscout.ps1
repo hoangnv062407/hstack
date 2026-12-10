@@ -39,6 +39,7 @@ if ($Action -eq 'schedule') {
 }
 
 $manifest = Join-Path $PSScriptRoot '..\..\..\.claude-plugin\plugin.json'
+$repoEnv = Join-Path $PSScriptRoot '..\..\..\.env'
 $envFileExplicit = $PSBoundParameters.ContainsKey('EnvFile')
 $credentialsExplicit = $PSBoundParameters.ContainsKey('CredentialsEnvFile')
 
@@ -62,9 +63,17 @@ function Find-Watcher($receipt) {
 }
 
 function Resolve-LaunchSettings($receipt) {
-  $chosenEnv = if ($envFileExplicit -or -not $receipt.EnvFile) { $EnvFile } else { $receipt.EnvFile }
+  $chosenEnv = if ($envFileExplicit) {
+    $EnvFile
+  } elseif (Test-Path -LiteralPath $repoEnv -PathType Leaf) {
+    $repoEnv
+  } elseif ($receipt -and $receipt.EnvFile -and (Test-Path -LiteralPath $receipt.EnvFile -PathType Leaf)) {
+    $receipt.EnvFile
+  } else {
+    $EnvFile
+  }
   if (-not (Test-Path -LiteralPath $chosenEnv -PathType Leaf)) {
-    throw "Create watcher configuration once at $chosenEnv. See the Help Scout intake guide."
+    throw "Create .env from .env.example in the hstack repo (or create $chosenEnv). See the Help Scout intake guide."
   }
   $chosenCredentials = $CredentialsEnvFile
   if (-not $credentialsExplicit) {
@@ -97,6 +106,7 @@ function Start-Watcher($settings) {
     [DateTime]::UtcNow.ToString('o') | Set-Content -LiteralPath $sinceFile -Encoding ascii
   }
   $env:HSTACK_HELPSCOUT_SINCE = (Get-Content -LiteralPath $sinceFile -Raw).Trim()
+  $env:HSTACK_ENV_FILE = $settings.EnvFile
   $drainName = 'watch-drain-' + [Guid]::NewGuid().ToString('N')
   $env:HSTACK_HELPSCOUT_DRAIN_FILE = Join-Path $runDir $drainName
   $logsDir = Join-Path $runDir 'watch-logs'

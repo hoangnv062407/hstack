@@ -322,6 +322,76 @@ function scheduleWatcherUpdate(version) {
   if (updater.status !== 0) throw new Error("Could not schedule the Benny watcher update.");
 }
 
+function syncDirectory(sourceDir, targetDir) {
+  mkdirSync(targetDir, { recursive: true });
+  const existing = new Set(walk(targetDir).map(path => portableRelative(targetDir, path)));
+  for (const sourceFile of walk(sourceDir)) {
+    const rel = portableRelative(sourceDir, sourceFile);
+    existing.delete(rel);
+    const bytes = readFileSync(sourceFile);
+    const dest = join(targetDir, rel);
+    if (lstatSync(dest, { throwIfNoEntry: false })?.isFile() && readFileSync(dest).equals(bytes)) continue;
+    mkdirSync(dirname(dest), { recursive: true });
+    writeFileSync(dest, bytes);
+  }
+  for (const stale of existing) {
+    rmSync(join(targetDir, stale), { force: true });
+  }
+}
+
+function syncPrefixedEntries(sourceDir, targetDir, prefix) {
+  mkdirSync(targetDir, { recursive: true });
+  const expected = new Set();
+  for (const entry of readdirSync(sourceDir, { withFileTypes: true })) {
+    if (!entry.name.startsWith(prefix)) continue;
+    expected.add(entry.name);
+    const src = join(sourceDir, entry.name);
+    const dest = join(targetDir, entry.name);
+    if (entry.isDirectory()) {
+      syncDirectory(src, dest);
+    } else if (entry.isFile()) {
+      const bytes = readFileSync(src);
+      if (!lstatSync(dest, { throwIfNoEntry: false })?.isFile() || !readFileSync(dest).equals(bytes)) {
+        writeFileSync(dest, bytes);
+      }
+    }
+  }
+  for (const entry of readdirSync(targetDir, { withFileTypes: true })) {
+    if (entry.name.startsWith(prefix) && !expected.has(entry.name)) {
+      rmSync(join(targetDir, entry.name), { recursive: true, force: true });
+    }
+  }
+}
+
+function syncCursor() {
+  const cursorRoot = join(homedir(), ".cursor");
+  if (!lstatSync(cursorRoot, { throwIfNoEntry: false })?.isDirectory()) return;
+  const targetDir = join(cursorRoot, "plugins", "local", "hstack");
+  syncDirectory(join(dist, "cursor"), targetDir);
+  console.log("Synced Cursor plugin to " + targetDir + ".");
+}
+
+function syncCodex() {
+  const codexRoot = process.env.CODEX_HOME ?? join(homedir(), ".codex");
+  if (!lstatSync(codexRoot, { throwIfNoEntry: false })?.isDirectory()) return;
+  const agentsRoot = join(homedir(), ".agents");
+  const source = join(dist, "codex");
+  syncPrefixedEntries(join(source, ".agents", "skills"), join(agentsRoot, "skills"), "hstack-");
+  syncDirectory(join(source, ".agents", "hstack"), join(agentsRoot, "hstack"));
+  syncPrefixedEntries(join(source, ".codex", "agents"), join(codexRoot, "agents"), "hstack-");
+  console.log("Synced Codex skills and agents to " + agentsRoot + " and " + join(codexRoot, "agents") + ".");
+}
+
+function syncAntigravity() {
+  const agyRoot = join(homedir(), ".gemini", "config");
+  if (!lstatSync(agyRoot, { throwIfNoEntry: false })?.isDirectory()) return;
+  const source = join(dist, "antigravity", ".agents");
+  syncPrefixedEntries(join(source, "skills"), join(agyRoot, "skills"), "hstack-");
+  syncDirectory(join(source, "hstack"), join(agyRoot, "hstack"));
+  syncPrefixedEntries(join(source, "agents"), join(agyRoot, "agents"), "hstack-");
+  console.log("Synced Antigravity skills and agents to " + agyRoot + ".");
+}
+
 function verifyExistingDist() {
   const info = lstatSync(dist, { throwIfNoEntry: false });
   if (!info) return false;
@@ -425,7 +495,12 @@ try {
   if (verify) check(files);
   else await publish(files);
   console.log((verify ? "Verified" : "Built") + " " + skills.length + " skills across " + Object.keys(targets).join(", ") + ".");
-  if (!verify && !release && !args.includes("--build-only")) scheduleWatcherUpdate(syncClaudeCode());
+  if (!verify && !release && !args.includes("--build-only")) {
+    scheduleWatcherUpdate(syncClaudeCode());
+    syncCursor();
+    syncCodex();
+    syncAntigravity();
+  }
 } catch (error) {
   console.error(error.message);
   process.exitCode = 1;

@@ -112,10 +112,24 @@ function parseEnvVar(content, varName) {
   return null;
 }
 
-export function loadTotpSecret(env = process.env) {
+export function loadTotpSecret(env = process.env, { repoEnvPath } = {}) {
   const fromEnv = env.HSTACK_SHOPIFY_TOTP_SECRET?.trim();
   if (fromEnv) {
     return { raw: fromEnv, source: 'env:HSTACK_SHOPIFY_TOTP_SECRET' };
+  }
+
+  const defaultRepoEnv = resolve(fileURLToPath(new URL('../../../.env', import.meta.url)));
+  const envCandidates = [];
+  if (env.HSTACK_ENV_FILE?.trim()) envCandidates.push(resolve(env.HSTACK_ENV_FILE.trim()));
+  if (repoEnvPath !== null) envCandidates.push(repoEnvPath ? resolve(repoEnvPath) : defaultRepoEnv);
+  if (env.HSTACK_BENNY_WORKSPACE?.trim()) envCandidates.push(join(env.HSTACK_BENNY_WORKSPACE.trim(), 'hstack', '.env'));
+
+  for (const candidatePath of new Set(envCandidates)) {
+    if (!existsSync(candidatePath)) continue;
+    const value = parseEnvVar(readFileSync(candidatePath, 'utf8'), 'HSTACK_SHOPIFY_TOTP_SECRET');
+    if (value) {
+      return { raw: value, source: candidatePath };
+    }
   }
 
   if (!env.LOCALAPPDATA) return null;

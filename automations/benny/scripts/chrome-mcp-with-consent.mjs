@@ -41,7 +41,8 @@ let consent;
 let consentTimer;
 let timeout;
 let probe;
-let failure;
+let attempt = 0;
+const internalProbeIds = new Set();
 let dialogFound = false;
 let allowInvoked = false;
 let logging = true;
@@ -80,16 +81,21 @@ function refuse(message, summary) {
 
 function stopConsent() {
   clearTimeout(consentTimer);
-  if (consent && consent.exitCode === null && consent.signalCode === null) consent.kill();
+  const active = consent;
+  consent = undefined;
+  if (active && active.exitCode === null && active.signalCode === null) active.kill();
 }
 
 function fail(stage, summary, originalResponse) {
   clearTimeout(timeout);
-  phase = 'failed';
-  failure = summary;
   log(stage, { summary, dialogFound, allowInvoked });
+  const failedProbe = probe;
+  phase = 'idle';
+  probe = undefined;
+  dialogFound = false;
+  allowInvoked = false;
   if (originalResponse) reply(originalResponse);
-  else if (probe?.original) refuse(probe.original, summary);
+  else if (failedProbe?.original) refuse(failedProbe.original, summary);
   for (const item of waiting.splice(0)) refuse(item.message, summary);
   stopConsent();
 }
@@ -102,7 +108,8 @@ function connect() {
     waiting.shift();
     probe = { id: first.message.id, original: first.message, line: first.line };
   } else {
-    const id = `hstack-chrome-preflight-${process.pid}`;
+    const id = `hstack-chrome-preflight-${process.pid}-${++attempt}`;
+    internalProbeIds.add(id);
     probe = { id, line: JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call',
       params: { name: 'list_pages', arguments: {} } }) };
   }
@@ -114,12 +121,14 @@ function connect() {
 function startConsent() {
   phase = 'waiting';
   log('helper_started', { mcpPid: server.pid });
-  consent = spawn('powershell.exe', [
+  const currentConsent = spawn('powershell.exe', [
     '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', helper,
     '-WaitSeconds', '45', '-RequestProcessId', String(server.pid), '-SignalReady'
   ], { stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true });
+  consent = currentConsent;
   timeout = setTimeout(() => fail('helper_ready_timeout', 'Chrome consent helper did not report READY.'), 10000);
-  createInterface({ input: consent.stdout }).on('line', line => {
+  createInterface({ input: currentConsent.stdout }).on('line', line => {
+    if (consent !== currentConsent) return;
     const event = parse(line);
     if (!event?.code) return;
     if (event.code === 'CONSENT_DIALOG_FOUND') dialogFound = true;
@@ -130,13 +139,16 @@ function startConsent() {
     if (phase === 'waiting' && event.code === 'CONSENT_READY') connect();
     else if (phase === 'waiting' && event.status === 'error') fail('helper_failed_before_ready', event.summary);
   });
-  consent.once('error', error => {
+  currentConsent.once('error', error => {
+    if (consent !== currentConsent) return;
     if (phase === 'waiting') fail('helper_spawn_failed', error.message);
     else log('helper_error', { message: error.message });
   });
-  consent.once('close', (code, signal) => {
+  currentConsent.once('close', (code, signal) => {
     log('helper_exit', { code, signal });
-    if (phase === 'waiting') fail('helper_exited_before_ready', 'Chrome consent helper exited before READY.');
+    if (consent === currentConsent && phase === 'waiting') {
+      fail('helper_exited_before_ready', 'Chrome consent helper exited before READY.');
+    }
   });
 }
 
@@ -156,10 +168,6 @@ input.on('line', line => {
     forward(line);
     return;
   }
-  if (phase === 'failed') {
-    refuse(message, failure);
-    return;
-  }
   waiting.push({ message, line });
   if (phase === 'idle') startConsent();
 });
@@ -170,7 +178,8 @@ output.on('line', line => {
     startupRequests.delete(message.id);
     log('mcp_response_received', { method, errorCode: message.error?.code });
   }
-  if (phase !== 'connecting' || message?.id !== probe.id) {
+  if (phase !== 'connecting' || !probe || message?.id !== probe.id) {
+    if (internalProbeIds.has(message?.id)) return;
     if (!probe || message?.id !== probe.id || (probe.original && phase === 'ready')) reply(line);
     return;
   }
