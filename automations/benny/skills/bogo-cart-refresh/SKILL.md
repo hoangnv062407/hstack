@@ -5,7 +5,7 @@ description: Ensure a BOGO+ shop has a working per-shop Custom Cart Refresh Scri
 
 # BOGO+ custom cart refresh
 
-Use this skill for a shop running the BOGO+ app (`bogo-plus`). Its trigger condition is: the shop has BOGO+ installed and its CS Dashboard **Custom Cart Refresh Script** (`wizz_custom.cart_refresh_script`) is empty. The skill checks that condition first and no-ops when a script already exists; it never overwrites one.
+Use this skill for a shop running the BOGO+ app (`bogo-plus`). Its trigger condition is: the shop has BOGO+ installed and its CS Dashboard **Custom Cart Refresh Script** (`wizz_custom.cart_refresh_script`) is empty. The skill checks that condition first and no-ops when a script already exists; it never overwrites one. Exception: when the reported symptom is a drawer that shows pre-discount totals after a `cart-code` bridge code is applied, inspect the existing script for the deferred code-swap gap below and propose an update; only write with authorization.
 
 A skill cannot watch app installs by itself. This skill is the check run by the coordinator (see the [CS Dashboard assessment](../reproduce-and-fix-issues/SKILL.md#cs-dashboard-assessment-before-source-edits)) whenever a BOGO+ ticket is worked. An install-time trigger would need a webhook or cron automation, not a skill.
 
@@ -15,6 +15,7 @@ A skill cannot watch app installs by itself. This skill is the check run by the 
 - Never overwrite a non-empty existing script. Preserve the current shop customizations.
 - Save to the merchant shop only when the staff request or run policy authorizes that shop. Otherwise return the proposed script and evidence as a candidate.
 - Never use `MutationObserver` or `setTimeout` in the payload. Hook the owning theme event or lifecycle method instead.
+- A single refresh is not enough for `cart-code` campaigns with a checkout bridge: the app applies the final product code after this script runs. Hook the app's `cartDiscountCodesUpdate` request or defer the `/cart` reload until the swap settles.
 - Record the previous value privately, verify on the merchant theme, and roll back on failure.
 - A loaded global variable is not verification. The refreshed drawer must render.
 
@@ -25,15 +26,17 @@ A skill cannot watch app installs by itself. This skill is the check run by the 
    `node <benny-scripts>/sign-in-cs-dashboard.mjs bogo-plus` and continue on `authenticated`.
 3. Read the dashboard data directly and take `customScript`:
    `GET /admin/cs/dashboard?shop=<domain>&_data=routes%2Fadmin.cs.dashboard`
-   A non-empty `customScript` ends the skill: report the existing script and stop.
+   A non-empty `customScript` normally ends the skill (see the deferred-swap exception above): report the existing script and stop.
 
 ## 2. Detect the theme refresh hook
 
-Open the approved storefront and read `window.Shopify.theme.schema_name`, `window.Shopify.theme.version`, and `window._wizz.cart_type`. Probe the live hooks in order:
+Open the approved storefront and read `window.Shopify.theme.schema_name`, `window.Shopify.theme.version`, and `window._wizz.cart_type`. Probe the live drawer first, including an app/theme cart block mounted in shadow DOM:
 
-- `typeof window.cart?.getCart === "function"` — Palo Alto and similar themes that expose a cart controller. See [references/theme-hooks.md](references/theme-hooks.md).
-- `typeof window.WizzAjaxCart?.refreshAjaxCart === "function"` — the app's generic updater, usable as a fallback.
-- Otherwise inspect the theme assets for the cart drawer controller (search for the cart `section_id` fetch, `openCartDrawer`, and the drawer header).
+- `window.SectionStoreCart` with `refresh`, `open`, and `ready` — Section Factory cart block (`<section-store--cart-block>` shadow-DOM drawer). See [references/theme-hooks.md](references/theme-hooks.md).
+- `typeof window.cart?.getCart === "function"` — Palo Alto and similar themes that expose a cart controller.
+- Otherwise inspect the live drawer's owning custom element or theme asset (search for the cart `section_id` fetch, `openCartDrawer`, and the drawer header).
+
+Treat `WizzAjaxCart.refreshAjaxCart()` as a last resort only. On some themes it targets a `cart-drawer` or `cart-form` whose `renderContents`/`refresh` is a no-op, so it does not render the real drawer. Verify it before relying on it.
 
 If no reliable refresh path exists, report `feature_gap` or `blocked` with the searched selectors and hooks. Do not write a fragile script from guesses.
 
@@ -41,7 +44,8 @@ If no reliable refresh path exists, report `feature_gap` or `blocked` with the s
 
 Build the payload from the detected path:
 
-- `PAGE === "cart"` → `window.location.reload()`.
+- `PAGE === "cart"` → reload only after the cart settles: refresh first, and while any BOGO gift line still has `final_line_price > 0`, defer the reload until the app's code update finishes (see the bridge hook below).
+- For `offer_behavior: cart-code` with `checkout_bridge_code`, the app calls this script after the gift add and then swaps the bridge code to the campaign product code through Storefront GraphQL `cartDiscountCodesUpdate`. A one-shot refresh captures the pre-discount cart. Install a one-time `fetch` hook for that mutation and refresh again when it resolves.
 - Non-cart pages → call the theme hook; then fetch `cart.js`, update the BOGO basket bubble, and dispatch `cart:updated` so BOGO widgets re-render.
 - Keep `WizzAjaxCart.refreshAjaxCart()` as a fallback and a final redirect to `/cart`.
 - Add console warnings for each failure branch.
@@ -58,9 +62,11 @@ Build the payload from the detected path:
 
 1. Reload the storefront and confirm `window._wizzCustomCartScript` equals the saved payload.
 2. Invoke it as the app does: `new Function("PAGE", window._wizzCustomCartScript)("product")`.
-3. Observe: no exception, drawer items/total/count rebuild, the drawer opens, and the reward bar or gift widget survives. On `/cart`, confirm the reload branch.
-4. Also run the real path where possible (claim or remove a BOGO+ gift) and watch the cart network calls.
-5. If the rendered result fails or cannot be observed on the merchant theme, restore the previous value immediately and report `unverified_on_merchant_theme` or `blocked`.
+3. Observe: no exception, drawer items/total/count rebuild, the drawer opens, and the reward bar or gift widget survives.
+4. Verify settled values against a fresh `GET /cart.js`: the applied code must be the campaign product code (not the bridge), every BOGO gift line must have `final_line_price` 0, and the rendered total must match the backend total.
+5. Run the real path for a `cart-code` campaign: enter the bridge code and confirm the drawer settles to the discounted total, not the pre-discount snapshot.
+6. On `/cart`, confirm exactly one reload, and only after settlement; the reloaded page must show the discounted total.
+7. If the rendered result fails or cannot be observed on the merchant theme, restore the previous value immediately and report `unverified_on_merchant_theme` or `blocked`.
 
 ## 6. Record
 
@@ -71,3 +77,4 @@ Record the shop, theme name and version, previous `customScript`, the exact save
 | Theme | Hook | Reference |
 | --- | --- | --- |
 | Palo Alto | `window.cart.getCart()` | [references/theme-hooks.md](references/theme-hooks.md) |
+| Section Factory (Dawn and others) | `window.SectionStoreCart.refresh()` / `open()` | [references/theme-hooks.md](references/theme-hooks.md) |
