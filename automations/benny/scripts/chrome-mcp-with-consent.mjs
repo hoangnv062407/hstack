@@ -1,19 +1,55 @@
 import { spawn } from 'node:child_process';
-import { appendFileSync, closeSync, mkdirSync, openSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { createInterface } from 'node:readline';
-import { isAbsolute, join } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+function resolveServerLaunch(entry, args) {
+  if (isAbsolute(entry)) {
+    return { command: process.execPath, spawnArgs: [entry, ...args], shell: false };
+  }
+  if (entry === 'chrome-devtools-mcp') {
+    const pkgDirs = [
+      join(dirname(process.execPath), 'node_modules', 'chrome-devtools-mcp'),
+      process.env.APPDATA ? join(process.env.APPDATA, 'npm', 'node_modules', 'chrome-devtools-mcp') : null,
+    ].filter(Boolean);
+    for (const pkgDir of pkgDirs) {
+      const pkgPath = join(pkgDir, 'package.json');
+      if (!existsSync(pkgPath)) continue;
+      try {
+        const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'));
+        const binRel = typeof pkg.bin === 'string' ? pkg.bin : pkg.bin?.['chrome-devtools-mcp'];
+        if (binRel) {
+          const resolvedJs = resolve(pkgDir, binRel);
+          if (existsSync(resolvedJs)) {
+            return { command: process.execPath, spawnArgs: [resolvedJs, ...args], shell: false };
+          }
+        }
+      } catch {
+        // Ignore unreadable package.json and continue fallback search.
+      }
+    }
+    return { command: 'npx', spawnArgs: ['-y', 'chrome-devtools-mcp@latest', ...args], shell: true };
+  }
+  if (entry === 'npx') {
+    return { command: 'npx', spawnArgs: args, shell: true };
+  }
+  return null;
+}
+
 const [entry, ...args] = process.argv.slice(2);
-if (process.platform !== 'win32' || !entry || !isAbsolute(entry) || !args.includes('--autoConnect')) {
-  console.error('Expected an absolute Windows Chrome DevTools MCP entry and --autoConnect.');
+const hasAutoConnect = args.includes('--autoConnect') || args.includes('--auto-connect');
+const launch = entry ? resolveServerLaunch(entry, args) : null;
+if (process.platform !== 'win32' || !launch || !hasAutoConnect) {
+  console.error('Expected a Windows Chrome DevTools MCP entry (absolute path, chrome-devtools-mcp, or npx) and --autoConnect.');
   process.exit(2);
 }
 
 const started = Date.now();
-const server = spawn(process.execPath, [entry, ...args], {
+const server = spawn(launch.command, launch.spawnArgs, {
   stdio: ['pipe', 'pipe', 'inherit'],
+  shell: launch.shell,
   windowsHide: true
 });
 const input = createInterface({ input: process.stdin });

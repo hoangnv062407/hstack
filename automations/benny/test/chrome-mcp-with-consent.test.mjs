@@ -236,3 +236,40 @@ test('serializes concurrent consent handshakes and reclaims stale locks', {
   const [first, second] = s1.start <= s2.start ? [s1, s2] : [s2, s1];
   assert.ok(second.start >= first.end, `Expected serialized handshakes, got ${JSON.stringify({ first, second })}`);
 });
+
+test('accepts --auto-connect flag in addition to --autoConnect', {
+  skip: process.platform !== 'win32', timeout: 15000
+}, async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'hstack-chrome-consent-flag-'));
+  const wrapper = join(dir, 'chrome-mcp-with-consent.mjs');
+  const entry = join(dir, 'test-server.mjs');
+  await copyFile(new URL('../scripts/chrome-mcp-with-consent.mjs', import.meta.url), wrapper);
+  await writeFile(join(dir, 'allow-chrome-debugging.ps1'), `
+    param([int]$WaitSeconds, [int]$RequestProcessId, [switch]$SignalReady)
+    '{"code":"CONSENT_READY","sessionId":2,"visibleWindowCount":1}'
+    Start-Sleep -Seconds 2
+  `);
+  await writeFile(entry, `
+    import { createInterface } from 'node:readline';
+    for await (const line of createInterface({ input: process.stdin })) {
+      const request = JSON.parse(line);
+      console.log(JSON.stringify({ jsonrpc: '2.0', id: request.id, result: { isError: false, content: [{ type: 'text', text: 'ok' }] } }));
+    }
+  `);
+  const child = spawn(process.execPath, [wrapper, entry, '--auto-connect'], {
+    cwd: dir, env: { ...process.env, HSTACK_HELPSCOUT_STATE_DIR: dir },
+    stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true
+  });
+  t.after(() => child.kill());
+  const closed = once(child, 'close');
+  const output = createInterface({ input: child.stdout });
+  child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize' }) + '\n');
+  const replies = [];
+  for await (const line of output) {
+    replies.push(JSON.parse(line));
+    if (replies.length === 1) break;
+  }
+  child.stdin.end();
+  assert.equal((await closed)[0], 0);
+  assert.equal(replies[0].result.isError, false);
+});

@@ -8,6 +8,7 @@
 | Đã sửa code `hstack` nhưng watcher/agent chưa nhận bản mới | Chạy `node scripts/build-harnesses.mjs` (không dùng `--build-only`) để đồng bộ sang các harness và xếp lịch `watch-helpscout.ps1 update`. Kiểm tra `watch-update.log`. |
 | Model override không có hiệu lực | Kiểm tra đường dẫn model rule trong adapter và các giá trị model, effort mà phiên đang dùng hỗ trợ. |
 | Chrome DevTools MCP không liệt kê trang hoặc kẹt hộp thoại `Allow remote debugging?` | Đảm bảo MCP server chạy qua wrapper `chrome-mcp-with-consent.mjs`, Chrome dùng giao diện **tiếng Anh**, và `MCP_TIMEOUT=60000` đã được đặt. Kiểm tra log trong `state/chrome-consent`. |
+| Thiếu tool `mock_network` hoặc bị chặn đọc file khi override JS/CSS | Thêm `--category-network-mocks` và `--filesystem-root <workspace>` (ví dụ `D:/Agapi`) vào cấu hình `args` của `chrome-devtools` MCP. |
 | Staging preflight từ chối URL hoặc marker | So khớp origin HTTPS đầy đủ, kiểm tra redirect và đọc marker trên đúng tab. Nếu `staging` chuyển `/password`, kiểm tra `HSTACK_STAGING_ORIGIN` và `HSTACK_STAGING_PASSWORD`. |
 | `preflight.mjs validate` báo `ENOENT` hoặc `must stay inside the workspace` | Đảm bảo chạy lệnh từ **thư mục gốc workspace** (ví dụ `D:\Agapi`, không phải `D:\Agapi\hstack`) và tệp `staging.featureMap` thực sự tồn tại trong repo app. |
 | `annotate-evidence.py` lỗi thiếu thư viện hoặc không cắt được video | Cài Pillow (`pip install pillow`) và đảm bảo `ffmpeg` có trong `PATH`. Kiểm tra dung lượng file kết quả phải dưới 10 MB. |

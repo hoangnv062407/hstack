@@ -64,11 +64,38 @@ Lệnh này build lại `dist/`, cập nhật plugin Claude Code khi nội dung 
 
 ## 4. Cấu hình Chrome DevTools MCP (cho Benny & kiểm chứng trình duyệt)
 
-Trên Windows, Benny cần gắn Chrome DevTools MCP vào cửa sổ Chrome đang đăng nhập sẵn (không dùng `isolatedContext` cho ticket run). Để tự động xử lý hộp thoại xác nhận `Allow remote debugging?` của Chrome:
+Khuyến nghị dùng gói chính thức `chrome-devtools-mcp@latest` (từ v1.16+ đã có sẵn `mock_network` và `remove_network_mock` để thay cho `override_file` khi kiểm chứng asset local). Cài global để khởi chạy nhanh, hoặc chạy qua `npx`:
+
+```sh
+npm install -g chrome-devtools-mcp@latest
+```
+
+Trên Windows, Benny cần gắn Chrome DevTools MCP vào cửa sổ Chrome đang đăng nhập sẵn (không dùng `isolatedContext` cho ticket run). Để tự động xử lý hộp thoại xác nhận `Allow remote debugging?` của Chrome và bật đầy đủ công cụ override file local:
 
 - Trỏ lệnh khởi chạy MCP server `chrome-devtools` qua wrapper `benny/scripts/chrome-mcp-with-consent.mjs` trong gói đã cài (hoặc `automations/benny/scripts/chrome-mcp-with-consent.mjs`).
-- Wrapper sẽ chạy `allow-chrome-debugging.ps1` trước khi gửi `list_pages` đầu tiên và khóa tuần tự bước bắt tay để các run song song không đụng nhau.
+- Truyền thêm `--autoConnect`, `--category-network-mocks`, và `--filesystem-root <workspace>` (để `mock_network` đọc được file build trong `.benny-worktrees/`).
 - Đặt `MCP_TIMEOUT=60000` trong `.env` để không bị timeout khi trang Shopify hoặc Admin tải chậm.
+
+Ví dụ cấu hình MCP (thay đường dẫn tuyệt đối theo máy của bạn):
+
+```json
+{
+  "mcpServers": {
+    "chrome-devtools": {
+      "command": "node",
+      "args": [
+        "C:/Users/<user>/.claude/plugins/cache/hstack-local/hstack/<version>/hstack/benny/scripts/chrome-mcp-with-consent.mjs",
+        "chrome-devtools-mcp",
+        "--autoConnect",
+        "--category-network-mocks",
+        "--filesystem-root",
+        "D:/Agapi",
+        "--no-usage-statistics"
+      ]
+    }
+  }
+}
+```
 
 ## 5. Kiểm tra nhanh sau cài đặt
 

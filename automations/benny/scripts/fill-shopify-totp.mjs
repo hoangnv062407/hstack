@@ -358,7 +358,7 @@ async function main() {
     process.execPath,
     [
       wrapper,
-      'D:/GitHub/chrome-devtools-mcp/build/src/bin/chrome-devtools-mcp.js',
+      process.env.HSTACK_CHROME_DEVTOOLS_MCP_ENTRY || 'chrome-devtools-mcp',
       '--autoConnect',
       '--no-usage-statistics',
     ],

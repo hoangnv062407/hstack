@@ -93,7 +93,7 @@ async function openShopifyAdmin(shopInput) {
   const wrapper = fileURLToPath(new URL('./chrome-mcp-with-consent.mjs', import.meta.url));
   const server = spawn(
     process.execPath,
-    [wrapper, 'D:/GitHub/chrome-devtools-mcp/build/src/bin/chrome-devtools-mcp.js', '--autoConnect', '--no-usage-statistics'],
+    [wrapper, process.env.HSTACK_CHROME_DEVTOOLS_MCP_ENTRY || 'chrome-devtools-mcp', '--autoConnect', '--no-usage-statistics'],
     { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true }
   );
   const lines = createInterface({ input: server.stdout });
