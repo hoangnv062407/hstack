@@ -21,8 +21,6 @@ Observed on `refinednaturals.co.za` (Refined Naturals), Palo Alto `5.6.0`, `cart
 Saved to `wizz_custom.cart_refresh_script`; injected as `window._wizzCustomCartScript` and executed with `new Function("PAGE", script)`.
 
 ```js
-// BOGO+ custom cart refresh — Palo Alto theme.
-// Rebuilds the drawer through the theme's cart controller after BOGO+ cart changes.
 (function () {
   var root = (window.Shopify && window.Shopify.routes && window.Shopify.routes.root) || "/";
 
@@ -58,8 +56,6 @@ Saved to `wizz_custom.cart_refresh_script`; injected as `window._wizzCustomCartS
       .catch(function (e) { console.warn("[BOGO+] cart sync failed", e); });
   }
 
-  // Preferred: Palo Alto's own controller fetches api-cart-items, rebuilds the
-  // drawer (items, totals, count) and opens it.
   var theme = window.cart;
   if (theme && typeof theme.getCart === "function") {
     try {
@@ -71,13 +67,11 @@ Saved to `wizz_custom.cart_refresh_script`; injected as `window._wizzCustomCartS
     }
   }
 
-  // Fallback: BOGO+ generic ajax cart updater.
   if (window.WizzAjaxCart && typeof window.WizzAjaxCart.refreshAjaxCart === "function") {
     window.WizzAjaxCart.refreshAjaxCart();
     return;
   }
 
-  // Last resort.
   window.location.href = root + "cart";
 })();
 ```
