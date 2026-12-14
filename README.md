@@ -47,12 +47,14 @@ npm run check
 
 Edit `core/`, `adapters/`, `automations/benny/`, `manifests/`, or `docs/` and rebuild. The build owns `dist/`. Deploy the whole selected layout, including its adapter and guides.
 
+A plain build (`node scripts/build-harnesses.mjs` or `npm run build`) also installs or syncs every harness it detects. `--build-only` writes `dist/` without touching installed harnesses. The copy steps in the table are the manual fallback when detection fails or you need a workspace-local install.
+
 | Harness | Install layout | Support triage |
 | --- | --- | --- |
-| Cursor | Copy `dist/cursor/` to `~/.cursor/plugins/local/hstack/` and enable it in Customize. | `/hstack-triage-issue-reports` |
-| Claude Code | Run `node scripts/setup.mjs`, or start a test session with `claude --plugin-dir ./dist/claude-code`. | `/hstack:hstack-triage-issue-reports` |
-| Codex CLI | Copy `.agents/skills/hstack-*`, `.agents/hstack/`, and `.codex/agents/hstack-*.toml` from `dist/codex/` into the workspace. Merge the generated `AGENTS.md` entry into any existing file. | `$hstack-triage-issue-reports` |
-| Antigravity | Copy `.agents/skills/hstack-*`, `.agents/hstack/`, and `.agents/agents/hstack-*.md` from `dist/antigravity/` into the workspace. Merge the generated `.agents/AGENTS.md` entry into any existing file. | `/hstack-triage-issue-reports` |
+| Cursor | `node scripts/setup.mjs` syncs `dist/cursor/` into `~/.cursor/plugins/local/hstack/`; enable hstack in Customize. | `/hstack-triage-issue-reports` |
+| Claude Code | `node scripts/setup.mjs` registers the local marketplace and installs `hstack@hstack-local`; for a one-off test use `claude --plugin-dir ./dist/claude-code`. | `/hstack:hstack-triage-issue-reports` |
+| Codex CLI | `node scripts/setup.mjs` syncs `hstack-*` skills and agents into `~/.agents/` and `~/.codex/agents/`. For a workspace-local install, copy from `dist/codex/` and merge `AGENTS.md`. | `$hstack-triage-issue-reports` |
+| Antigravity | `node scripts/setup.mjs` syncs into `~/.gemini/config/`. For a workspace-local install, copy from `dist/antigravity/` and merge `.agents/AGENTS.md`. | `/hstack-triage-issue-reports` |
 
 For a shared Codex and Antigravity checkout, install the shared skills and documentation once, keep both agent directories, and follow the adapter for the active harness.
 

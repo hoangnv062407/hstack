@@ -47,12 +47,14 @@ npm run check
 
 Sửa `core/`, `adapters/`, `automations/benny/`, `manifests/` hoặc `docs/` rồi build lại. Thư mục `dist/` do build quản lý. Khi triển khai, chép nguyên layout của harness đã chọn, gồm cả adapter và tài liệu đi kèm.
 
+Lệnh build thường (`node scripts/build-harnesses.mjs` hoặc `npm run build`) cũng tự cài hoặc đồng bộ mọi harness phát hiện được. `--build-only` chỉ ghi `dist/` mà không chạm vào harness đã cài. Các bước copy trong bảng là phương án thủ công khi không nhận ra harness hoặc khi cần cài riêng trong workspace.
+
 | Harness | Cách cài | Triage hỗ trợ |
 | --- | --- | --- |
-| Cursor | Chép `dist/cursor/` vào `~/.cursor/plugins/local/hstack/` và bật trong Customize. | `/hstack-triage-issue-reports` |
-| Claude Code | Chạy `node scripts/setup.mjs`, hoặc mở phiên thử bằng `claude --plugin-dir ./dist/claude-code`. | `/hstack:hstack-triage-issue-reports` |
-| Codex CLI | Chép `.agents/skills/hstack-*`, `.agents/hstack/` và `.codex/agents/hstack-*.toml` từ `dist/codex/` vào workspace. Gộp mục `AGENTS.md` đã sinh vào file hiện có. | `$hstack-triage-issue-reports` |
-| Antigravity | Chép `.agents/skills/hstack-*`, `.agents/hstack/` và `.agents/agents/hstack-*.md` từ `dist/antigravity/` vào workspace. Gộp mục `.agents/AGENTS.md` đã sinh vào file hiện có. | `/hstack-triage-issue-reports` |
+| Cursor | `node scripts/setup.mjs` đồng bộ `dist/cursor/` vào `~/.cursor/plugins/local/hstack/`; bật hstack trong Customize. | `/hstack-triage-issue-reports` |
+| Claude Code | `node scripts/setup.mjs` đăng ký marketplace local và cài `hstack@hstack-local`; muốn thử một lần thì dùng `claude --plugin-dir ./dist/claude-code`. | `/hstack:hstack-triage-issue-reports` |
+| Codex CLI | `node scripts/setup.mjs` đồng bộ skill và agent `hstack-*` vào `~/.agents/` và `~/.codex/agents/`. Muốn cài trong workspace thì chép từ `dist/codex/` và gộp `AGENTS.md`. | `$hstack-triage-issue-reports` |
+| Antigravity | `node scripts/setup.mjs` đồng bộ vào `~/.gemini/config/`. Muốn cài trong workspace thì chép từ `dist/antigravity/` và gộp `.agents/AGENTS.md`. | `/hstack-triage-issue-reports` |
 
 Nếu một checkout dùng chung Codex và Antigravity, cài cây skill và tài liệu chung một lần, giữ cả hai thư mục agent, rồi làm theo adapter của harness đang dùng.
 
