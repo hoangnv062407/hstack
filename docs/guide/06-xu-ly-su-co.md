@@ -2,7 +2,7 @@
 
 | Triệu chứng | Cách kiểm tra |
 | --- | --- |
-| Skill không hiện | Kiểm tra cú pháp gọi theo harness, tên thư mục đã cài và vị trí workspace. Mở phiên mới rồi tìm `hstack-help` trong danh sách skill. |
+| Skill không hiện | Chạy `node scripts/setup.mjs` để cài lại vào harness đang dùng, rồi kiểm tra cú pháp gọi theo [bảng cú pháp](01-cai-dat.md#3-cú-pháp-gọi-skill-theo-harness), tên thư mục đã cài và vị trí workspace. Mở phiên mới rồi tìm `hstack-help` trong danh sách skill. |
 | Skill hiện nhưng link adapter lỗi | Đối chiếu gói đã cài với `dist/<harness>`. Chép cả cây tài liệu cùng skill, giữ cấu trúc thư mục. |
 | Build báo `dist is out of date` | Chạy `node scripts/build-harnesses.mjs` rồi kiểm tra lại. Nếu `dist/` là thư mục do bạn tự tạo, di chuyển thư mục đó trước để dành tên `dist/` cho generator. |
 | Đã sửa code `hstack` nhưng watcher/agent chưa nhận bản mới | Chạy `node scripts/build-harnesses.mjs` (không dùng `--build-only`) để đồng bộ sang các harness và xếp lịch `watch-helpscout.ps1 update`. Kiểm tra `watch-update.log`. |

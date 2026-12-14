@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { dismissPasskeyIfPresent, fillTotpOnPage } from './fill-shopify-totp.mjs';
 
 const PARTNER_STORES_URL = 'https://dev.shopify.com/dashboard/129364052/stores';
 
@@ -69,23 +70,19 @@ function findChallengePage(pagesText) {
   return null;
 }
 
-function runTotpHelper(pageId) {
-  const totpScript = fileURLToPath(new URL('./fill-shopify-totp.mjs', import.meta.url));
-  return new Promise(resolve => {
-    const child = spawn(process.execPath, [totpScript, String(pageId)], {
-      stdio: ['ignore', 'pipe', 'pipe'],
-      windowsHide: true,
-    });
-    let stdout = '';
-    child.stdout.on('data', chunk => { stdout += chunk; });
-    child.once('close', code => {
-      try {
-        resolve({ code, result: JSON.parse(stdout.trim() || '{}') });
-      } catch {
-        resolve({ code, result: { ok: false, reason: 'invalid_totp_output' } });
-      }
-    });
-  });
+export function extractReturnSlug(challengeUrl) {
+  if (typeof challengeUrl !== 'string' || !challengeUrl) return null;
+  try {
+    const parsed = new URL(challengeUrl);
+    const returnUrl = parsed.searchParams.get('return_url');
+    if (!returnUrl) return null;
+    const target = new URL(returnUrl);
+    if (target.origin !== 'https://admin.shopify.com') return null;
+    const match = /^\/store\/([a-z0-9][a-z0-9-]*)(?:\/|$)/i.exec(target.pathname);
+    return match ? match[1].toLowerCase() : null;
+  } catch {
+    return null;
+  }
 }
 
 async function openShopifyAdmin(shopInput) {
@@ -188,40 +185,55 @@ async function openShopifyAdmin(shopInput) {
       });
     }
 
+    let activeSlug = slug;
     let totpAttempted = false;
-    const deadline = Date.now() + 25000;
+    const deadline = Date.now() + 45000;
     while (Date.now() < deadline) {
       await delay(1500);
       const pages = await callTool('list_pages');
-      const opened = findExistingAdminPage(pages, slug);
-      if (opened) {
-        if (opened.pageId !== partnerPageId) {
-          await callTool('close_page', { pageId: partnerPageId }).catch(() => {});
-        }
-        await callTool('select_page', { pageId: opened.pageId });
-        console.log(JSON.stringify({ ok: true, reason: 'opened', slug, ...opened }));
-        return;
-      }
-      if (!totpAttempted) {
-        const challenge = findChallengePage(pages);
-        if (challenge) {
+      const challenge = findChallengePage(pages);
+      if (challenge) {
+        activeSlug = extractReturnSlug(challenge.url) || activeSlug;
+        if (!totpAttempted) {
           totpAttempted = true;
-          const totp = await runTotpHelper(challenge.pageId);
-          if (!totp.result?.ok) {
+          const totp = await fillTotpOnPage(callTool, challenge.pageId);
+          if (!totp.ok) {
+            if (totp.reason === 'no_field_found') {
+              await dismissPasskeyIfPresent(callTool, challenge.pageId);
+              continue;
+            }
             console.log(JSON.stringify({
               ok: false,
-              reason: totp.result?.reason ?? 'totp_failed',
-              slug,
+              reason: totp.reason ?? 'totp_failed',
+              slug: activeSlug,
               challengePageId: challenge.pageId,
             }));
             process.exitCode = 1;
             return;
           }
+        } else {
+          await dismissPasskeyIfPresent(callTool, challenge.pageId);
         }
+        continue;
+      }
+
+      const opened = findExistingAdminPage(pages, activeSlug);
+      if (opened) {
+        await delay(1500);
+        const verifyPages = await callTool('list_pages');
+        if (findChallengePage(verifyPages)) continue;
+        const verifiedOpen = findExistingAdminPage(verifyPages, activeSlug);
+        if (!verifiedOpen) continue;
+        if (verifiedOpen.pageId !== partnerPageId) {
+          await callTool('close_page', { pageId: partnerPageId }).catch(() => {});
+        }
+        await callTool('select_page', { pageId: verifiedOpen.pageId });
+        console.log(JSON.stringify({ ok: true, reason: 'opened', slug: activeSlug, ...verifiedOpen }));
+        return;
       }
     }
 
-    console.log(JSON.stringify({ ok: false, reason: 'admin_tab_not_opened', slug }));
+    console.log(JSON.stringify({ ok: false, reason: 'admin_tab_not_opened', slug: activeSlug }));
     process.exitCode = 1;
   } finally {
     server.stdin.end();

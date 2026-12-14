@@ -3,8 +3,10 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import vm from 'node:vm';
 
 import {
+  buildInlineFillScript,
   decodeBase32,
   generateTotp,
   loadTotpSecret,
@@ -143,5 +145,58 @@ test('pickAuthPageId prefers verification challenge tabs and supports explicit p
   });
 
   assert.deepEqual(pickAuthPageId(pages, '2'), { pageId: 2 });
+  assert.deepEqual(pickAuthPageId(pages, '8'), {
+    pageId: 3,
+    origin: 'https://admin.shopify.com',
+  });
   assert.equal(pickAuthPageId('1: Example (https://example.com)'), null);
+});
+
+test('buildInlineFillScript produces a zero-arg function that fills the OTP input', () => {
+  const script = buildInlineFillScript('123456');
+  assert.match(script, /^\(\) => \(/);
+  assert.ok(script.includes('"123456"'));
+
+  const otpInput = {
+    type: 'text',
+    name: 'otp',
+    id: 'otp',
+    placeholder: '',
+    autocomplete: 'one-time-code',
+    maxLength: 6,
+    inputMode: 'numeric',
+    disabled: false,
+    readOnly: false,
+    value: '',
+    style: { outline: '' },
+    getAttribute: () => null,
+    getBoundingClientRect: () => ({ width: 120, height: 40 }),
+    focus() {},
+    dispatchEvent() {},
+  };
+
+  function FakeHTMLInputElement() {}
+  Object.defineProperty(FakeHTMLInputElement.prototype, 'value', {
+    configurable: true,
+    set(v) {
+      this._assigned = v;
+    },
+  });
+
+  const windowObj = {
+    HTMLInputElement: FakeHTMLInputElement,
+  };
+  windowObj.top = windowObj;
+
+  const result = vm.runInNewContext(`(${script})()`, {
+    window: windowObj,
+    location: { origin: 'https://admin.shopify.com' },
+    document: { querySelectorAll: () => [otpInput] },
+    KeyboardEvent: function () {},
+    Event: function () {},
+    setTimeout: () => {},
+  });
+
+  assert.deepEqual({ ...result }, { ok: true, reason: 'filled' });
+  assert.equal(otpInput._assigned, '123456');
 });

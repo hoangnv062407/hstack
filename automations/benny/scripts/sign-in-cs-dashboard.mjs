@@ -2,7 +2,9 @@ import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 
-const [app, stagingOrigin, context] = process.argv.slice(2);
+const rawArgs = process.argv.slice(2);
+const keepOpen = rawArgs.includes('--keep-open');
+const [app, stagingOrigin, context] = rawArgs.filter(arg => arg !== '--keep-open');
 const staging = app === 'staging';
 if (!/^[a-z0-9-]+$/.test(app ?? '')) throw new Error('Select the assigned dashboard app.');
 const { HSTACK_STAGING_ORIGIN, HSTACK_STAGING_PASSWORD: password } = process.env;
@@ -65,7 +67,7 @@ function existingSignInPage(pages) {
     const pageContext = /\bisolatedContext=(\S+)/.exec(page[3])?.[1];
     if (pageContext !== (staging ? context : undefined)) continue;
     const url = new URL(page[2]);
-    if (url.origin === origin && (staging || url.pathname === targetPath)) return Number(page[1]);
+    if (url.origin === origin) return Number(page[1]);
   }
 }
 
@@ -74,15 +76,17 @@ try {
   await request('initialize', { protocolVersion: '2024-11-05', capabilities: {},
     clientInfo: { name: 'benny-dashboard-sign-in', version: '1' } });
   server.stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n');
-  let pageId = staging ? existingSignInPage(await tool('list_pages')) : undefined;
+  let pageId = existingSignInPage(await tool('list_pages'));
+  let createdNewTab = false;
   if (pageId === undefined) {
+    createdNewTab = true;
     const pages = await tool('new_page', { url: target, timeout: 45000,
       ...(staging && context ? { isolatedContext: context } : {}) });
     const selected = pages.split('\n').find(line => /^\s*\d+: .* \[selected\](?:\s|$)/.test(line));
     pageId = Number(selected?.match(/^\s*(\d+):/)?.[1]);
   }
   if (!Number.isInteger(pageId)) throw new Error('Sign-in tab missing.');
-  if (!staging) dashboardPageId = pageId;
+  if (!staging && createdNewTab && !keepOpen) dashboardPageId = pageId;
   if (staging) {
     const evaluate = fn => tool('evaluate_script', { pageId, function: fn });
     const status = await evaluate(`() => {
@@ -111,7 +115,7 @@ try {
   } else {
     const result = await loginCsDashboard(config, { project: app, pageId, callTool, ownedPageIds: [pageId] });
     if (result.status !== 'success') throw new Error('CS Dashboard authentication was not proven.');
-    console.log(JSON.stringify({ status: 'authenticated', app, reused: result.reused }));
+    console.log(JSON.stringify({ status: 'authenticated', app, reused: result.reused, url: target }));
   }
 } catch (error) {
   console.error(error.message);

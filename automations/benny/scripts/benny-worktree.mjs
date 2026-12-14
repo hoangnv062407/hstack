@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
-import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { validateConfig } from './preflight.mjs';
 
@@ -138,6 +138,20 @@ export function buildWorktree(configPath, worktreePath, { workspace = process.cw
   };
 }
 
+function copyLocalDevConfig(repoPath, worktreePath) {
+  const candidates = ['.env', 'shopify.app.toml', join('.shopify', 'project.json')];
+  const copied = [];
+  for (const rel of candidates) {
+    const src = join(repoPath, rel);
+    const dest = join(worktreePath, rel);
+    if (!existsSync(src) || existsSync(dest)) continue;
+    mkdirSync(dirname(dest), { recursive: true });
+    copyFileSync(src, dest);
+    copied.push(rel.replace(/\\/g, '/'));
+  }
+  return copied;
+}
+
 export function prepareWorktree(configPath, runName, { workspace = process.cwd(), install = true, build = false, target } = {}) {
   if (!runName || !/^[a-zA-Z0-9._-]+$/.test(runName)) {
     throw new Error('Provide a valid runName matching /^[a-zA-Z0-9._-]+$/.');
@@ -157,6 +171,7 @@ export function prepareWorktree(configPath, runName, { workspace = process.cwd()
   }
 
   const resolvedWorktree = realpathSync(worktreePath);
+  const copiedLocalConfig = copyLocalDevConfig(repoPath, resolvedWorktree);
   const resolvedTarget = resolveTarget(data, resolvedWorktree, target);
   const baselineSha = git(resolvedWorktree, ['rev-parse', 'HEAD']);
 
@@ -191,6 +206,7 @@ export function prepareWorktree(configPath, runName, { workspace = process.cwd()
     installed,
     ...(installSkipped ? { installSkipped } : {}),
     built,
+    copiedLocalConfig,
     overrideAssets
   };
 }

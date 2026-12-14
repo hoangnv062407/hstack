@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { findExistingAdminPage, normalizeShopSlug, parseSelectedPageId } from '../scripts/open-shopify-admin.mjs';
+import { extractReturnSlug, findExistingAdminPage, normalizeShopSlug, parseSelectedPageId } from '../scripts/open-shopify-admin.mjs';
 
 test('normalizeShopSlug extracts clean store slug from domains and URLs', () => {
   assert.equal(normalizeShopSlug('production-ykwcxpee.myshopify.com'), 'production-ykwcxpee');
@@ -39,4 +39,11 @@ test('parseSelectedPageId extracts selected page or dev.shopify.com fallback', (
   ].join('\n');
   assert.equal(parseSelectedPageId(fallbackPages), 7);
   assert.equal(parseSelectedPageId('1: Example (https://example.com)'), null);
+});
+
+test('extractReturnSlug resolves redirected store slug from challenge return_url', () => {
+  const challengeUrl = 'https://admin.shopify.com/challenges/user_verification?token=abc&return_url=https%3A%2F%2Fadmin.shopify.com%2Fstore%2Fminicoton-prod';
+  assert.equal(extractReturnSlug(challengeUrl), 'minicoton-prod');
+  assert.equal(extractReturnSlug('https://admin.shopify.com/challenges/user_verification'), null);
+  assert.equal(extractReturnSlug('https://admin.shopify.com/challenges/user_verification?return_url=https%3A%2F%2Fevil.example%2Fstore%2Ffoo'), null);
 });

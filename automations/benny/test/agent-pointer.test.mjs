@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import vm from 'node:vm';
 import { agentPointer } from '../scripts/agent-pointer.mjs';
+import {
+  buildAgentPointerEvalScript,
+  parseCliArgs,
+  pickTargetPageId,
+} from '../scripts/run-agent-pointer.mjs';
 
 function makeElement(tagName) {
   const attrs = new Map();
@@ -110,4 +116,159 @@ test('agentPointer attach tracks pointerdown events and clear removes listeners'
     delete globalThis.innerWidth;
     delete globalThis.innerHeight;
   }
+});
+
+function withMockDom(fn) {
+  const listeners = new Map();
+  let mounted = null;
+  const env = {
+    innerWidth: 1280,
+    innerHeight: 800,
+    window: {},
+    document: {
+      documentElement: {
+        append(el) { mounted = el; },
+      },
+      getElementById(id) {
+        return mounted && mounted.id === id && !mounted.removed ? mounted : null;
+      },
+      createElement: makeElement,
+      addEventListener(type, listener, capture) {
+        listeners.set(`${type}:${Boolean(capture)}`, listener);
+      },
+      removeEventListener(type, listener, capture) {
+        const key = `${type}:${Boolean(capture)}`;
+        if (listeners.get(key) === listener) listeners.delete(key);
+      },
+    },
+  };
+  const prev = {};
+  for (const key of Object.keys(env)) {
+    prev[key] = globalThis[key];
+    globalThis[key] = env[key];
+  }
+  try {
+    return fn({ env, getMounted: () => mounted });
+  } finally {
+    for (const key of Object.keys(env)) {
+      if (prev[key] === undefined) delete globalThis[key];
+      else globalThis[key] = prev[key];
+    }
+  }
+}
+
+test('agentPointer press with box flashes target-box, animates pulse, and renders caption', () => {
+  withMockDom(({ getMounted }) => {
+    const res = agentPointer('press', {
+      x: 240,
+      y: 360,
+      box: { x: 180, y: 340, width: 220, height: 40 },
+      caption: { phase: 'Thao tác', text: 'Bật toggle' },
+    });
+    assert.deepEqual(res, { visible: true, x: 240, y: 360 });
+    const shadow = getMounted().shadowRoot;
+    const pointer = shadow.querySelector('.pointer');
+    const pulse = shadow.querySelector('.pulse');
+    const targetBox = shadow.querySelector('.target-box');
+    const caption = shadow.querySelector('.caption');
+
+    assert.equal(pointer.style.left, '240px');
+    assert.equal(pointer.style.top, '360px');
+    assert.equal(pulse.animated, true);
+    assert.equal(targetBox.hidden, false);
+    assert.equal(targetBox.style.left, '178px');
+    assert.equal(targetBox.style.top, '338px');
+    assert.equal(targetBox.style.width, '224px');
+    assert.equal(targetBox.style.height, '44px');
+    assert.equal(targetBox.style.opacity, '1');
+    assert.equal(caption.hidden, false);
+    assert.equal(caption.querySelector('.phase').textContent, 'Thao tác');
+    assert.equal(caption.querySelector('.text').textContent, 'Bật toggle');
+  });
+});
+
+test('parseCliArgs parses attach, caption, press with box, clear, and rejects invalid inputs', () => {
+  assert.deepEqual(
+    parseCliArgs(['attach', '--phase', 'Mục tiêu', '--text', 'Kiểm tra', '--placement', 'top', '--url', 'admin.shopify.com']),
+    {
+      action: 'attach',
+      target: { caption: { phase: 'Mục tiêu', text: 'Kiểm tra', placement: 'top' } },
+      url: 'admin.shopify.com',
+      pageId: undefined,
+    }
+  );
+
+  assert.deepEqual(
+    parseCliArgs(['caption', '--phase', 'Quan sát được', '--text', 'Đã bật']),
+    {
+      action: 'caption',
+      target: { phase: 'Quan sát được', text: 'Đã bật' },
+      url: undefined,
+      pageId: undefined,
+    }
+  );
+
+  assert.deepEqual(
+    parseCliArgs(['press', '--x', '240', '--y', '360', '--box', '180,340,220,40', '--phase', 'Thao tác', '--text', 'Bật toggle']),
+    {
+      action: 'press',
+      target: {
+        x: 240,
+        y: 360,
+        box: { x: 180, y: 340, width: 220, height: 40 },
+        caption: { phase: 'Thao tác', text: 'Bật toggle' },
+      },
+      url: undefined,
+      pageId: undefined,
+    }
+  );
+
+  assert.deepEqual(
+    parseCliArgs(['clear', '--page-id', '9']),
+    { action: 'clear', target: {}, url: undefined, pageId: 9 }
+  );
+
+  assert.throws(() => parseCliArgs(['bogus']), /Action must be one of/);
+  assert.throws(() => parseCliArgs(['press', '--box', '1,2,0,10']), /Invalid --box dimensions/);
+  assert.throws(() => parseCliArgs(['press', '--box', '1,2,3']), /Invalid --box value/);
+});
+
+test('pickTargetPageId matches by url, explicit page-id, selected fallback, and cross-process fallback', () => {
+  const pages = [
+    '1: Partner Dashboard (https://dev.shopify.com/dashboard/129364052/stores)',
+    '4: Wi BOGO+ (https://admin.shopify.com/store/production-ykwcxpee/apps/discos) [selected]',
+    '7: https://example.myshopify.com/products/test',
+  ].join('\n');
+
+  assert.deepEqual(pickTargetPageId(pages, { url: 'example.myshopify.com' }), {
+    pageId: 7,
+    url: 'https://example.myshopify.com/products/test',
+  });
+  assert.deepEqual(pickTargetPageId(pages, { pageId: 1 }), {
+    pageId: 1,
+    url: 'https://dev.shopify.com/dashboard/129364052/stores',
+  });
+  assert.deepEqual(pickTargetPageId(pages), {
+    pageId: 4,
+    url: 'https://admin.shopify.com/store/production-ykwcxpee/apps/discos',
+  });
+  assert.deepEqual(pickTargetPageId(pages, { pageId: 99 }), {
+    pageId: 4,
+    url: 'https://admin.shopify.com/store/production-ykwcxpee/apps/discos',
+  });
+});
+
+test('buildAgentPointerEvalScript evaluates cleanly and renders initial attach caption', () => {
+  const script = buildAgentPointerEvalScript('attach', {
+    caption: { phase: 'Mục tiêu', text: 'Test' },
+  });
+  withMockDom(({ env, getMounted }) => {
+    const fn = vm.runInNewContext(`(${script})`, env);
+    const result = fn();
+    assert.deepEqual({ ...result }, { visible: true, attached: true });
+    const caption = getMounted().shadowRoot.querySelector('.caption');
+    assert.equal(caption.hidden, false);
+    assert.equal(caption.querySelector('.phase').textContent, 'Mục tiêu');
+    assert.equal(caption.querySelector('.text').textContent, 'Test');
+  });
 });

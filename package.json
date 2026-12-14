@@ -1,0 +1,16 @@
+{
+  "name": "hstack",
+  "version": "0.1.27",
+  "private": true,
+  "description": "Engineering playbooks and a staging-only Help Scout support workflow.",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "setup": "node scripts/setup.mjs",
+    "build": "node scripts/build-harnesses.mjs",
+    "check": "node scripts/build-harnesses.mjs --check",
+    "release": "node scripts/build-harnesses.mjs --release"
+  }
+}

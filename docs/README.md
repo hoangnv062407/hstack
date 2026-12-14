@@ -16,7 +16,7 @@ hstack dùng chung các skill và playbook kỹ thuật trên Cursor, Claude Cod
 
 ## Lộ trình setup từ đầu
 
-1. Cài điều kiện tiên quyết, build gói và gắn Chrome DevTools MCP theo [01 · Cài đặt](guide/01-cai-dat.md).
+1. Cài điều kiện tiên quyết, chạy `npm run setup` (hoặc `node scripts/setup.mjs`) để build và cài vào harness đang dùng, rồi gắn Chrome DevTools MCP theo [01 · Cài đặt](guide/01-cai-dat.md).
 2. Tạo cấu hình `benny-config/<app>.json` cho từng app và kiểm tra bằng `preflight.mjs validate` theo [04 · Luồng Benny](guide/04-benny.md).
 3. Tạo `.env`, `app-routes.json`, `shop-test-accounts.json` và chạy watcher theo [07 · Tiếp nhận yêu cầu từ Help Scout](guide/07-helpscout-intake.md).
 4. Tra cú pháp kích hoạt và danh sách app ID trong [08 · Gọi Benny từ ticket Help Scout](guide/08-goi-benny-tu-ticket.md).

@@ -42,3 +42,22 @@ Run its own instructions end to end once: launch, doctor, drive ONE mapped featu
 ## 5. Offer the maintenance loop
 
 Point the user at `/maintain-verification-skill` for keeping the map honest as the app changes. Suggest a cadence only if they ask.
+
+## Shopify App Profile
+
+Apply this profile **instead of** the generic `Launch / Doctor / Drive / Evidence / Cleanup` boilerplate whenever the repo has `shopify.app*.toml` or `extensions/`:
+
+- **No Benny boilerplate duplication:** link Benny's `policy.md` and `control-adapter.md` in one short header line; never repeat generic `preflight`, `Evidence`, `Cleanup`, or Chrome tab rules.
+- **Interview Shopify layers:**
+  1. **Data & runtime pipeline:** Admin / CS Dashboard -> DB -> Shopify Metafields (`shop.metafields.<ns>.*`) / App Proxy (`/apps/...`) / Shopify Functions (`extensions/*`) -> Liquid embed/block -> `window.*` globals -> Merchant Theme DOM.
+  2. **Build & override targets:** `benny-worktree.mjs` command (`--target` for multi-extension repos) and `overrideAssets` for `chrome-devtools-mcp` `mock_network` / `remove_network_mock`.
+  3. **Safe isolation on merchant stores:** URL test-mode params, `wizz-support` customer tag, `Live - Wizz Support` draft theme, or staging (`production-ykwcxpee`) / local dev (`hoang2nd`).
+  4. **App-specific side effects & cleanup:** exact `localStorage` keys, cookies, cart line properties, metafield namespaces, and forbidden actions (checkout submit, real emails, billing).
+- **Required sections in a Shopify `verify-<app>/SKILL.md`:**
+  1. **1-Shot Storefront Doctor:** a single copy-pasteable `evaluate_script` JS snippet returning a compact JSON diagnosis (embed present, loaded asset URLs, `window.*` globals, active config/campaign IDs, an active-modules map `modules: { ... }` from the runtime config global, DOM mount state, market/customer tags) so an agent localizes which layer is broken in 1 tool call.
+  2. **Data & Runtime Pipeline:** short arrow diagram from Admin/CS Dashboard to storefront DOM + where to inspect each layer.
+  3. **Verification Matrix (Mode A · Help Scout Support & Mode B · Local Feature Dev on `hoang2nd`):**
+     - **Mode A · Help Scout Support / Bug Fix:** CS Dashboard overrides, merchant theme checks, staging (`production-ykwcxpee`), `benny-worktree.mjs --build` + `mock_network` / `remove_network_mock`, and safe test-mode/tag/draft-theme isolation.
+     - **Mode B · New Feature Development (`hoang2nd`):** exact local dev & watch commands (including storefront bundler + CSS watcher + `shopify app dev`), port & DB (`prisma`), how extension assets reload on `hoang2nd`, end-to-end Admin + Storefront + Shopify Functions verification, cross-feature regression checks, performance/glitch/UI-UX checks, and running `/hstack-maintain-verification-skill` before opening the PR to update the 1-Shot Doctor, module files, and interaction matrix.
+  4. **Safe Isolation & Cleanup (App-Specific Only):** exact state keys, 1-shot reset snippet, and forbidden actions.
+  5. **Features & Staging Map:** links to `features/README.md` (split into focused per-module files plus `features/cross-feature-interactions.md` for shared state interactions and `features/perf-and-ui-ux.md` for CLS/LCP/Long Tasks/network spam, UI glitches like FOUC/double-drawer/z-index/scroll-lock/rapid-click race, and Desktop/Mobile `emulate` UI/UX checks) and `docs/support/staging-feature-map.md`.

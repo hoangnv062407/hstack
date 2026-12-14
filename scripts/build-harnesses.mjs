@@ -25,10 +25,10 @@ const targets = {
   antigravity: { skills: ".agents/skills", agents: ".agents/agents", docs: ".agents/hstack", modelRule: ".agents/hstack/hstack-models.md" },
 };
 const installs = {
-  cursor: "Copy this plugin directory to `~/.cursor/plugins/local/hstack/` and enable hstack in Customize.",
-  "claude-code": "Start a test session with `claude --plugin-dir <path-to-this-directory>`. For local marketplace installation, add this directory and install `hstack@hstack-local`.",
-  codex: "Copy `.agents/` and `.codex/agents/` into the target workspace. Merge the provided guidance into the workspace's `AGENTS.md`.",
-  antigravity: "Copy `.agents/` into the target workspace and merge the provided `.agents/AGENTS.md` guidance. Start a new session in that workspace.",
+  cursor: "From the hstack source, run `node scripts/setup.mjs`, or copy this plugin directory to `~/.cursor/plugins/local/hstack/` and enable hstack in Customize.",
+  "claude-code": "From the hstack source, run `node scripts/setup.mjs` to build and install `hstack@hstack-local` at user scope. To test this folder without installing, start a session with `claude --plugin-dir <path-to-this-directory>`.",
+  codex: "From the hstack source, run `node scripts/setup.mjs`. To install by hand, copy `.agents/` and `.codex/agents/` into the target workspace and merge the provided guidance into the workspace's `AGENTS.md`.",
+  antigravity: "From the hstack source, run `node scripts/setup.mjs`. To install by hand, copy `.agents/` into the target workspace and merge the provided `.agents/AGENTS.md` guidance. Start a new session in that workspace.",
 };
 
 function walk(directory, source = false) {
@@ -79,19 +79,38 @@ const skills = [...scanSkills("core/skills", false), ...scanSkills(benny + "/ski
 const names = new Map(skills.map(({ name }) => [name, installedName(name)]));
 if (names.size !== skills.length || new Set(names.values()).size !== skills.length) throw new Error("Duplicate skill name");
 
-const skillReferences = new RegExp("(^|[\\s`('\"\\[])\\/(" + [...names.keys()].join("|") + ")(?![\\w-])", "g");
+const invocationNames = new Map();
+for (const [source, installed] of names) {
+  invocationNames.set(source, installed);
+  invocationNames.set(installed, installed);
+}
+const skillReferences = new RegExp(
+  "(^|[\\s`('\"\\[])[/$]("
+    + [...invocationNames.keys()].sort((a, b) => b.length - a.length).join("|")
+    + ")(?![\\w-])",
+  "g",
+);
 const linkPattern = /\]\(([^)\s]+)\)/g;
 
+function skillInvocation(platform, name) {
+  return { "claude-code": "/hstack:" + name, codex: "$" + name }[platform] ?? "/" + name;
+}
+
+function qualifyClaudeNames(text) {
+  return text.replace(/(?<!hstack:)\bhstack-(hoang-agent|comment-sicko|helpscout-agent)\b/g, "hstack:hstack-$1");
+}
+
 function rewriteMarkdown(text, target, markdownPath) {
-  return text
+  const rewritten = text
     .replaceAll("~/.cursor/rules/hstack-models.mdc", target.modelRule)
     .replaceAll(".cursor/skills/", target.workspaceSkills ?? ".cursor/skills/")
+    .replace(skillReferences, (_, prefix, token) => prefix + skillInvocation(target.platform, invocationNames.get(token)))
     .replace(/\b(?:hoang-mode|hoang-help|setup-hstack|hoang-agent|comment-sicko)\b/g, (name, offset, input) => {
       if (input.slice(Math.max(0, offset - 7), offset) === "hstack-") return name;
       return installedName(name);
     })
-    .replace(skillReferences, (_, prefix, name) => prefix + "/" + names.get(name))
-    .replaceAll("principle-<title>", "hstack-principle-<title>")
+    .replaceAll("principle-<title>", "hstack-principle-<title>");
+  return (target.platform === "claude-code" ? qualifyClaudeNames(rewritten) : rewritten)
     .replace(linkPattern, (link, href) => {
       if (href === "hstack-harness") return "](" + posix.relative(posix.dirname(markdownPath), target.docs + "/harness.md") + ")";
       const sharedPlaybook = /^\.\.\/\.\.\/\.\.\/\.\.\/core\/skills\/hstack-mode\/(playbooks\/.+)$/.exec(href)?.[1];
@@ -187,7 +206,7 @@ function manifest(file) {
 }
 
 function render(platform, layout) {
-  const target = { ...layout, workspaceSkills: platform === "claude-code" ? ".claude/skills/" : layout.skills.startsWith(".") ? layout.skills + "/" : ".cursor/skills/" };
+  const target = { ...layout, platform, workspaceSkills: platform === "claude-code" ? ".claude/skills/" : layout.skills.startsWith(".") ? layout.skills + "/" : ".cursor/skills/" };
   const files = new Map();
   for (const skill of skills) renderSkill(files, skill, target);
   renderAgents(files, platform, target);
@@ -210,6 +229,7 @@ function render(platform, layout) {
     + installs[platform] + "\n\n"
     + "Read the [user guide](" + target.docs + "/docs/README.md), [harness adapter](" + target.docs + "/harness.md), and [Benny workflow](" + target.docs + "/benny/README.md).\n"
     + "Run the engineering router to choose a playbook for code changes, reviews, or verification. Start with Benny setup to connect your existing Chrome session and identify the staging preview for support requests.\n"
+    + "From the hstack source, `node scripts/setup.mjs` (or `npm run setup`) checks Node.js, creates `.env`, builds, and installs into every detected harness.\n"
     + "This distribution is generated by `node scripts/build-harnesses.mjs` from the hstack source.\n");
   append(files, "LICENSE", readText("LICENSE"));
   if (platform === "cursor") append(files, ".cursor-plugin/plugin.json", manifest("cursor-plugin.json"));
@@ -269,39 +289,59 @@ function optionalJson(path) {
   catch (error) { if (error.code === "ENOENT") return undefined; throw error; }
 }
 
+function quoteArg(arg) {
+  return /[\s"]/.test(arg) ? '"' + arg.replaceAll('"', '\\"') + '"' : arg;
+}
+
+function runClaude(args, options) {
+  const windows = process.platform === "win32";
+  let result = spawnSync(windows ? "claude.exe" : "claude", args, options);
+  if (windows && result.error?.code === "ENOENT") {
+    result = spawnSync("claude.cmd " + args.map(quoteArg).join(" "), { ...options, shell: true });
+  }
+  if (result.error?.code === "ENOENT") return undefined;
+  if (result.error) throw result.error;
+  if (result.status !== 0) throw new Error("Claude Code command failed: claude " + args.join(" "));
+  return result;
+}
+
 function syncClaudeCode() {
   const home = process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude");
   const plugins = join(home, "plugins");
-  const marketplace = optionalJson(join(plugins, "known_marketplaces.json"))?.[claudeMarketplace];
   const output = join(dist, "claude-code");
+  const marketplace = optionalJson(join(plugins, "known_marketplaces.json"))?.[claudeMarketplace];
   const source = marketplace?.source?.path;
-  if (marketplace?.source?.source !== "directory" || typeof source !== "string" ||
-      !lstatSync(source, { throwIfNoEntry: false }) || realpathSync(source) !== realpathSync(output)) return;
+  if (marketplace && (marketplace.source?.source !== "directory" || typeof source !== "string" ||
+      !lstatSync(source, { throwIfNoEntry: false }) || realpathSync(source) !== realpathSync(output))) {
+    console.log("Claude Code: marketplace " + claudeMarketplace + " points elsewhere; skipped.");
+    return;
+  }
   const installed = () => optionalJson(join(plugins, "installed_plugins.json"))?.plugins?.[claudePluginId]
     ?.find(entry => entry.scope === "user");
-  const current = installed();
-  if (!current) return;
   const manifestBytes = readFileSync(join(output, claudeManifest));
   const { version } = JSON.parse(manifestBytes);
   const matches = entry => entry?.version === version && typeof entry.installPath === "string" &&
     lstatSync(join(entry.installPath, claudeManifest), { throwIfNoEntry: false })?.isFile() &&
     readFileSync(join(entry.installPath, claudeManifest)).equals(manifestBytes);
-  if (matches(current)) {
+  const options = { cwd: root, stdio: "inherit", windowsHide: true, timeout: 120000 };
+  const current = installed();
+  if (current && matches(current)) {
     console.log("Claude Code already has HStack " + version + ".");
     return version;
   }
-  for (const args of [
-    ["plugin", "marketplace", "update", claudeMarketplace],
-    ["plugin", "update", claudePluginId, "--scope", "user"],
-  ]) {
-    const options = { cwd: root, stdio: "inherit", windowsHide: true, timeout: 60000 };
-    const windows = process.platform === "win32";
-    let result = spawnSync(windows ? "claude.exe" : "claude", args, options);
-    if (windows && result.error?.code === "ENOENT") {
-      result = spawnSync("claude.cmd " + args.join(" "), { ...options, shell: true });
+  if (!marketplace) {
+    const result = runClaude(
+      ["plugin", "install", "hstack", "--marketplace", output, "--scope", "user", "-y"], options);
+    if (!result) {
+      console.log("Claude Code: `claude` CLI not found; skipped. Enable it in Claude Code or copy "
+        + output + " manually.");
+      return;
     }
-    if (result.error) throw result.error;
-    if (result.status !== 0) throw new Error("Claude Code update failed: claude " + args.join(" "));
+  } else if (!current) {
+    runClaude(["plugin", "install", claudePluginId, "--scope", "user", "-y"], options);
+  } else {
+    runClaude(["plugin", "marketplace", "update", claudeMarketplace], options);
+    runClaude(["plugin", "update", claudePluginId, "--scope", "user"], options);
   }
   if (!matches(installed())) throw new Error("Claude Code did not install HStack " + version + ".");
   console.log("Claude Code will load HStack " + version + " in new sessions.");

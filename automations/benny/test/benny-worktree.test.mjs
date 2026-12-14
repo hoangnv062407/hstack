@@ -179,3 +179,32 @@ test('prepareWorktree and buildWorktree support worktree.targets sub-projects', 
     else process.env.GIT_CONFIG_GLOBAL = prevGlobal;
   }
 });
+
+test('prepareWorktree copies untracked local dev config without overwriting existing files', () => {
+  const prevGlobal = process.env.GIT_CONFIG_GLOBAL;
+  process.env.GIT_CONFIG_GLOBAL = gitEnv.GIT_CONFIG_GLOBAL;
+  try {
+    const { workspace, repoDir, configPath } = setupFixture();
+    writeFileSync(join(repoDir, '.env'), 'DATABASE_URL=postgres://local\n');
+    writeFileSync(join(repoDir, 'shopify.app.toml'), 'client_id = "dev"\n');
+    mkdirSync(join(repoDir, '.shopify'), { recursive: true });
+    writeFileSync(join(repoDir, '.shopify', 'project.json'), '{"dev_store_url":"hoang2nd.myshopify.com"}\n');
+
+    const first = prepareWorktree(configPath, 'local-cfg', { workspace, install: false, build: false });
+    assert.deepEqual(first.copiedLocalConfig, ['.env', 'shopify.app.toml', '.shopify/project.json']);
+    assert.equal(readFileSync(join(first.worktreePath, '.env'), 'utf8'), 'DATABASE_URL=postgres://local\n');
+    assert.equal(readFileSync(join(first.worktreePath, 'shopify.app.toml'), 'utf8'), 'client_id = "dev"\n');
+    assert.equal(
+      readFileSync(join(first.worktreePath, '.shopify', 'project.json'), 'utf8'),
+      '{"dev_store_url":"hoang2nd.myshopify.com"}\n'
+    );
+
+    writeFileSync(join(first.worktreePath, '.env'), 'DATABASE_URL=postgres://custom\n');
+    const second = prepareWorktree(configPath, 'local-cfg', { workspace, install: false, build: false });
+    assert.deepEqual(second.copiedLocalConfig, []);
+    assert.equal(readFileSync(join(second.worktreePath, '.env'), 'utf8'), 'DATABASE_URL=postgres://custom\n');
+  } finally {
+    if (prevGlobal === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+    else process.env.GIT_CONFIG_GLOBAL = prevGlobal;
+  }
+});

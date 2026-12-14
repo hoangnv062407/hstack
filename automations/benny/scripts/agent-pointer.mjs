@@ -93,22 +93,33 @@ export function agentPointer(action, target = {}) {
     }
   };
 
-  const flashTargetBox = el => {
-    if (!targetBox || !el || typeof el.getBoundingClientRect !== 'function') return;
-    const rect = el.getBoundingClientRect();
-    if (!rect.width || !rect.height || rect.width > innerWidth * 0.9 || rect.height > innerHeight * 0.9) return;
+  const flashTargetRect = rect => {
+    if (!targetBox || !rect || typeof rect !== 'object') return;
+    const left = rect.left ?? rect.x;
+    const top = rect.top ?? rect.y;
+    const { width, height } = rect;
+    if (![left, top, width, height].every(Number.isFinite)) return;
+    if (width <= 0 || height <= 0 || width > innerWidth * 0.9 || height > innerHeight * 0.9) return;
     targetBox.hidden = false;
-    targetBox.style.left = Math.max(0, rect.left - 2) + 'px';
-    targetBox.style.top = Math.max(0, rect.top - 2) + 'px';
-    targetBox.style.width = (rect.width + 4) + 'px';
-    targetBox.style.height = (rect.height + 4) + 'px';
+    targetBox.style.left = Math.max(0, left - 2) + 'px';
+    targetBox.style.top = Math.max(0, top - 2) + 'px';
+    targetBox.style.width = (width + 4) + 'px';
+    targetBox.style.height = (height + 4) + 'px';
     targetBox.style.opacity = '1';
     clearTimeout(boxTimer);
     boxTimer = setTimeout(() => { targetBox.style.opacity = '0'; }, 650);
   };
 
+  const flashTargetBox = el => {
+    if (!el || typeof el.getBoundingClientRect !== 'function') return;
+    flashTargetRect(el.getBoundingClientRect());
+  };
+
   if (action === 'move' || action === 'press') {
     showPointerAt(x, y, action === 'press');
+    if (target.box && typeof target.box === 'object') {
+      flashTargetRect(target.box);
+    }
   } else if (action === 'attach') {
     window.__hstackAgentPointerCleanup?.();
     const resolveCoords = e => {

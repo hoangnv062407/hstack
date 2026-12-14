@@ -168,38 +168,41 @@ export function loadTotpSecret(env = process.env, { repoEnvPath } = {}) {
 }
 
 export function pickAuthPageId(pagesText, explicitPageId) {
+  const candidates = [];
+  if (typeof pagesText === 'string' && pagesText.trim()) {
+    let order = 0;
+    for (const line of pagesText.split(/\r?\n/)) {
+      const match = /^\s*(\d+):.*\((https?:\/\/[^\s)]+)\)(.*)$/.exec(line);
+      if (!match) continue;
+      const pageId = Number(match[1]);
+      let url;
+      try {
+        url = new URL(match[2]);
+      } catch {
+        continue;
+      }
+      if (!ALLOWED_AUTH_ORIGINS.includes(url.origin)) continue;
+      const trailing = match[3] ?? '';
+      const isChallenge = CHALLENGE_PATH_RE.test(url.pathname);
+      const isSelected = /\[selected\](?:\s|$)/.test(trailing);
+      const score = (isChallenge ? 100 : 0) + (isSelected ? 10 : 0);
+      candidates.push({ pageId, origin: url.origin, score, order: order++ });
+    }
+    candidates.sort((a, b) => b.score - a.score || b.order - a.order);
+  }
+
   if (explicitPageId !== undefined && explicitPageId !== null && explicitPageId !== '') {
     const num = Number(explicitPageId);
     if (Number.isInteger(num) && num > 0) {
-      return { pageId: num };
+      if (candidates.some(c => c.pageId === num) || typeof pagesText !== 'string' || !pagesText.trim()) {
+        return { pageId: num };
+      }
+    } else {
+      return null;
     }
-    return null;
-  }
-
-  if (typeof pagesText !== 'string' || !pagesText.trim()) return null;
-
-  const candidates = [];
-  let order = 0;
-  for (const line of pagesText.split(/\r?\n/)) {
-    const match = /^\s*(\d+):.*\((https?:\/\/[^\s)]+)\)(.*)$/.exec(line);
-    if (!match) continue;
-    const pageId = Number(match[1]);
-    let url;
-    try {
-      url = new URL(match[2]);
-    } catch {
-      continue;
-    }
-    if (!ALLOWED_AUTH_ORIGINS.includes(url.origin)) continue;
-    const trailing = match[3] ?? '';
-    const isChallenge = CHALLENGE_PATH_RE.test(url.pathname);
-    const isSelected = /\[selected\](?:\s|$)/.test(trailing);
-    const score = (isChallenge ? 100 : 0) + (isSelected ? 10 : 0);
-    candidates.push({ pageId, origin: url.origin, score, order: order++ });
   }
 
   if (candidates.length === 0) return null;
-  candidates.sort((a, b) => b.score - a.score || b.order - a.order);
   return { pageId: candidates[0].pageId, origin: candidates[0].origin };
 }
 
@@ -323,6 +326,76 @@ const IN_PAGE_FILL_FN = `(code) => {
   return { ok: true, reason: 'filled' };
 }`;
 
+export function buildInlineFillScript(code) {
+  return `() => (${IN_PAGE_FILL_FN})(${JSON.stringify(code)})`;
+}
+
+const DISMISS_PASSKEY_FN = `() => {
+  if (window.top !== window || ![
+    'https://accounts.shopify.com',
+    'https://admin.shopify.com',
+  ].includes(location.origin)) {
+    return { dismissed: false };
+  }
+  const text = (document.body?.innerText || '').toLowerCase();
+  if (!text.includes('faster, safer verification') && !text.includes('add passkey')) {
+    return { dismissed: false };
+  }
+  const btn = [...document.querySelectorAll('button, a[role="button"]')]
+    .find(el => /^(?:not now|skip)$/i.test((el.textContent || '').trim()));
+  if (!btn) return { dismissed: false };
+  btn.click();
+  return { dismissed: true };
+}`;
+
+export async function dismissPasskeyIfPresent(tool, pageId) {
+  try {
+    const out = await tool('evaluate_script', { pageId, function: DISMISS_PASSKEY_FN });
+    const parsed = parseEvalResult(String(out ?? ''));
+    return { dismissed: parsed?.dismissed === true };
+  } catch {
+    return { dismissed: false };
+  }
+}
+
+export async function fillTotpOnPage(tool, pageId, env = process.env) {
+  const loaded = loadTotpSecret(env);
+  if (!loaded) {
+    return { ok: false, reason: 'secret_not_configured' };
+  }
+
+  let config;
+  try {
+    config = parseTotpConfig(loaded.raw);
+  } catch {
+    return { ok: false, reason: 'invalid_secret' };
+  }
+
+  let { code, remainingSeconds } = generateTotp(config);
+  if (remainingSeconds <= 2) {
+    await new Promise(r => setTimeout(r, (remainingSeconds + 0.5) * 1000));
+    ({ code } = generateTotp(config));
+  }
+
+  const evalOutput = await tool('evaluate_script', {
+    pageId,
+    function: buildInlineFillScript(code),
+  });
+
+  const parsed = parseEvalResult(String(evalOutput ?? ''));
+  if (parsed?.ok === true) {
+    await new Promise(r => setTimeout(r, 1200));
+    await dismissPasskeyIfPresent(tool, pageId);
+    return { ok: true, reason: 'filled', pageId };
+  }
+
+  return {
+    ok: false,
+    reason: parsed?.reason || 'fill_failed',
+    pageId,
+  };
+}
+
 async function main() {
   const [explicitPageArg] = process.argv.slice(2);
   const loaded = loadTotpSecret(process.env);
@@ -335,9 +408,8 @@ async function main() {
     return;
   }
 
-  let config;
   try {
-    config = parseTotpConfig(loaded.raw);
+    parseTotpConfig(loaded.raw);
   } catch {
     console.log(JSON.stringify({ ok: false, reason: 'invalid_secret' }));
     process.exitCode = 1;
@@ -409,32 +481,11 @@ async function main() {
       return;
     }
 
-    let { code, remainingSeconds } = generateTotp(config);
-    if (remainingSeconds <= 2) {
-      await new Promise(r => setTimeout(r, (remainingSeconds + 0.5) * 1000));
-      ({ code } = generateTotp(config));
+    const result = await fillTotpOnPage(tool, picked.pageId, process.env);
+    console.log(JSON.stringify(result));
+    if (!result.ok) {
+      process.exitCode = 1;
     }
-
-    const evalOutput = await tool('evaluate_script', {
-      pageId: picked.pageId,
-      function: IN_PAGE_FILL_FN,
-      args: [code],
-    });
-
-    const parsed = parseEvalResult(evalOutput);
-    if (parsed?.ok === true) {
-      console.log(JSON.stringify({ ok: true, reason: 'filled', pageId: picked.pageId }));
-      return;
-    }
-
-    console.log(
-      JSON.stringify({
-        ok: false,
-        reason: parsed?.reason || 'fill_failed',
-        pageId: picked.pageId,
-      })
-    );
-    process.exitCode = 1;
   } catch (error) {
     console.log(JSON.stringify({ ok: false, reason: 'mcp_error' }));
     console.error(error.message);

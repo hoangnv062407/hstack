@@ -16,51 +16,92 @@ Chuẩn bị sẵn các công cụ sau trước khi build và cài đặt:
 | Google Chrome (Windows) | Giao diện **tiếng Anh**, có profile đã đăng nhập sẵn Help Scout, Shopify Partner/Dev Dashboard, staging store và tài khoản Shop test | Chrome DevTools MCP và helper tự nhấn hộp thoại `Allow remote debugging?`. |
 | Harness / Runner CLI | Claude Code (`claude.exe`), Codex CLI, Cursor hoặc Antigravity đã đăng nhập | Thực thi skill và chạy agent Benny nền. |
 
-## 2. Build và đồng bộ gói hstack
+Kiểm tra nhanh phiên bản Node.js bằng `node -v`. Nếu thấp hơn 22, cài bản mới trước khi chạy bước tiếp theo.
 
-Từ thư mục mã nguồn `hstack`, dùng `scripts/build-harnesses.mjs` (chỉ dùng thư viện chuẩn của Node.js):
+## 2. Cài đặt bằng một lệnh
+
+Từ thư mục mã nguồn `hstack`, chạy:
 
 ```sh
-node scripts/build-harnesses.mjs --build-only
-node scripts/build-harnesses.mjs --check
+npm run setup
 ```
 
-Các chế độ chạy của `build-harnesses.mjs`:
+Hoặc gọi trực tiếp để không phụ thuộc npm:
 
-- `--build-only`: chỉ sinh gói ra thư mục `dist/` mà không chép sang các thư mục cài đặt trên máy hay chạm vào watcher.
-- Không truyền cờ (`node scripts/build-harnesses.mjs`): build `dist/`, tự động đồng bộ vào plugin Claude Code (`hstack@hstack-local`), Cursor, Codex, Antigravity và xếp lịch cập nhật watcher Help Scout trên Windows (`watch-helpscout.ps1 schedule`).
-- `--check`: kiểm tra `dist/` khớp với mã nguồn và toàn bộ liên kết nội bộ đều hợp lệ.
-- `--release`: đóng gói bản phát hành theo số phiên bản trong manifest (`--check --release` để kiểm tra bản phát hành).
+```sh
+node scripts/setup.mjs
+```
 
-## 3. Cài đặt theo từng harness
+Script `setup.mjs` thực hiện lần lượt:
 
-Chọn gói trong `dist/` theo harness. Giữ nguyên cây thư mục, kể cả thư mục bắt đầu bằng dấu chấm và thư mục tài liệu đi kèm.
+1. Kiểm tra Node.js từ bản 22 trở lên.
+2. Tạo `.env` từ `.env.example` nếu chưa có. Tệp có sẵn không bị ghi đè.
+3. Build `dist/` từ `core/`, `adapters/`, `automations/benny/`, `manifests/` và `docs/`.
+4. Cài hoặc đồng bộ vào từng harness có trên máy:
+   - **Claude Code**: đăng ký marketplace `hstack-local` trỏ tới `dist/claude-code` và cài `hstack@hstack-local` ở scope user. Lần build sau tự cập nhật khi nội dung đổi.
+   - **Cursor**: đồng bộ vào `~/.cursor/plugins/local/hstack/`.
+   - **Codex CLI**: đồng bộ skill/agent `hstack-*` vào `~/.agents/` và `~/.codex/agents/`.
+   - **Antigravity**: đồng bộ vào `~/.gemini/config/`.
 
-| Harness | Cài đặt | Mở hướng dẫn trong phiên mới |
+Các cờ hữu ích:
+
+| Cờ | Tác dụng |
+| --- | --- |
+| `--check` | Chỉ kiểm tra `dist/` khớp với mã nguồn; không build, không cài. |
+| `--skip-build` | Bỏ qua bước build, chỉ in tóm tắt môi trường và cú pháp gọi lệnh. |
+| `--no-env` | Không tạo `.env` từ `.env.example`. |
+| `--help` | In hướng dẫn sử dụng. |
+
+Nếu chỉ muốn tự build thủ công, dùng generator trực tiếp:
+
+```sh
+node scripts/build-harnesses.mjs --build-only   # chỉ sinh dist/, không cài
+node scripts/build-harnesses.mjs                # build rồi cài/đồng bộ mọi harness có trên máy
+node scripts/build-harnesses.mjs --check        # xác nhận dist/ khớp nguồn
+```
+
+### Cập nhật sau khi sửa hstack
+
+Sau mỗi lần sửa mã nguồn, chạy lại:
+
+```sh
+npm run build
+```
+
+Lệnh này build lại `dist/`, cập nhật plugin Claude Code khi nội dung đổi, đồng bộ Cursor/Codex/Antigravity, và xếp lịch cập nhật watcher Help Scout nếu đang chạy. Mở phiên mới để dùng bản vừa cài (Benny tự mở phiên mới cho mỗi ticket).
+
+## 3. Cú pháp gọi skill theo harness
+
+Tên skill trong mã nguồn và tài liệu luôn có dạng `hstack-<tên>`. Chỉ tiền tố gọi lệnh thay đổi theo harness:
+
+| Harness | Cú pháp | Ví dụ help | Ví dụ setup model |
+| --- | --- | --- | --- |
+| Claude Code | `/hstack:<tên-skill>` | `/hstack:hstack-help` | `/hstack:hstack-setup` |
+| Cursor | `/hstack-<tên-skill>` | `/hstack-help` | `/hstack-setup` |
+| Codex CLI | `$hstack-<tên-skill>` | `$hstack-help` | `$hstack-setup` |
+| Antigravity | `/hstack-<tên-skill>` | `/hstack-help` | `/hstack-setup` |
+
+Generator tự viết đúng cú pháp này vào mọi `SKILL.md`, agent và tài liệu Benny của gói. Khi thêm tài liệu mới, viết tên skill dạng `hstack-<tên>` trong câu và tra bảng trên khi cần lệnh gọi cụ thể, để không lặp lại tình trạng `/hstack-mode` bị dùng sai harness.
+
+### Cài thủ công theo harness (dự phòng)
+
+Dùng phần này khi `setup.mjs` không nhận ra harness hoặc khi cần cài trên máy không có quyền chạy script.
+
+| Harness | Cài đặt | Gọi help skill |
 | --- | --- | --- |
 | Cursor | Chép nội dung `dist/cursor/` vào `~/.cursor/plugins/local/hstack/`, rồi bật hstack trong Customize. | `/hstack-help` |
-| Claude Code | Từ mã nguồn hstack, chạy `claude --plugin-dir ./dist/claude-code` để thử. Để cài qua marketplace local, thêm thư mục `dist/claude-code` làm marketplace rồi cài `hstack@hstack-local`. | `/hstack:hstack-help` |
+| Claude Code | Từ mã nguồn hstack, chạy `claude --plugin-dir ./dist/claude-code` để thử; hoặc thêm marketplace local rồi cài như bên dưới. | `/hstack:hstack-help` |
 | Codex CLI | Từ `dist/codex/`, chép `.agents/skills/hstack-*`, `.agents/hstack/` và `.codex/agents/hstack-*.toml` vào đúng vị trí trong workspace đích. Gộp phần hướng dẫn từ `AGENTS.md` của gói vào file hiện có. | `$hstack-help` hoặc chọn trong `/skills` |
 | Antigravity | Từ `dist/antigravity/`, chép `.agents/skills/hstack-*`, `.agents/hstack/` và `.agents/agents/hstack-*.md` vào đúng vị trí trong workspace đích. Gộp hướng dẫn từ `.agents/AGENTS.md` của gói vào file đích. | `/hstack-help` |
-
-Nếu một repo dùng cả Codex và Antigravity, cài cây skill và tài liệu chung một lần rồi giữ cả hai thư mục agent. Tên `hstack-*` cho phép cài hstack cùng pstack.
 
 Với Claude Code, nếu chọn cài qua marketplace local, chạy hai lệnh sau từ thư mục mã nguồn `hstack`:
 
 ```sh
 claude plugin marketplace add ./dist/claude-code
-claude plugin install hstack@hstack-local
+claude plugin install hstack@hstack-local --scope user
 ```
 
-### Cập nhật sau khi sửa HStack
-
-Nếu đã cài `hstack@hstack-local`, chạy lệnh sau sau mỗi lần sửa mã nguồn `hstack`:
-
-```sh
-node scripts/build-harnesses.mjs
-```
-
-Lệnh này build lại `dist/`, cập nhật plugin Claude Code khi nội dung đổi và xếp lịch cập nhật watcher Help Scout nếu đang chạy. Mở phiên mới để dùng bản vừa cài (Benny tự mở phiên mới cho mỗi ticket).
+Nếu một repo dùng cả Codex và Antigravity, cài cây skill và tài liệu chung một lần rồi giữ cả hai thư mục agent. Tên `hstack-*` cho phép cài hstack cùng pstack.
 
 ## 4. Cấu hình Chrome DevTools MCP (cho Benny & kiểm chứng trình duyệt)
 
@@ -108,7 +149,7 @@ ffmpeg -version
 gh auth status
 ```
 
-Sau đó mở phiên harness mới, gọi `/hstack-help` (hoặc `/hstack:hstack-help`) để kiểm tra skill đã nạp, và thử gọi `list_pages` qua Chrome DevTools MCP để chắc chắn kết nối trình duyệt hoạt động. Nếu cần đổi model mặc định theo vai trò, chạy `hstack-setup`.
+Sau đó mở phiên harness mới và gọi help skill theo [bảng cú pháp](#3-cú-pháp-gọi-skill-theo-harness) để kiểm tra skill đã nạp. Thử gọi `list_pages` qua Chrome DevTools MCP để chắc chắn kết nối trình duyệt hoạt động. Nếu cần đổi model mặc định theo vai trò, gọi skill setup (`/hstack:hstack-setup`, `/hstack-setup` hoặc `$hstack-setup` tùy harness).
 
 - [Tiếp theo · Dùng hstack-mode](02-hstack-mode.md)
 - [Thiết lập Benny & cấu hình từng app](04-benny.md)

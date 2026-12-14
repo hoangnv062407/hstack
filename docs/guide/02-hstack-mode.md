@@ -1,6 +1,6 @@
 # Dùng hstack-mode
 
-`hstack-mode` đọc mục tiêu, chọn playbook và gọi các skill cần thiết theo từng bước. Dùng cú pháp trong [trang cài đặt](01-cai-dat.md) và thay `hstack-help` bằng `hstack-mode`.
+`hstack-mode` đọc mục tiêu, chọn playbook và gọi các skill cần thiết theo từng bước. Dùng [bảng cú pháp theo harness](01-cai-dat.md#3-cú-pháp-gọi-skill-theo-harness) trong trang cài đặt và thay `hstack-help` bằng `hstack-mode`.
 
 Một yêu cầu tốt nêu hành vi đang sai hoặc cần bổ sung, điều kiện hoàn thành có thể kiểm tra và giới hạn thao tác. Ví dụ, trong Codex:
 

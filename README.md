@@ -4,13 +4,43 @@ hstack bundles engineering playbooks adapted from [pstack](https://github.com/cu
 
 [Tài liệu hstack](docs/README.md) gồm hướng dẫn cài đặt, adapter theo harness, kiểm chứng bản sửa và luồng Benny.
 
-## Build
+## Quick start
 
-Run with Node.js 22 or later. The generator uses the Node standard library.
+Requires Node.js 22 or later and at least one supported harness.
 
 ```sh
-node scripts/build-harnesses.mjs
+npm run setup
+# or: node scripts/setup.mjs
+```
+
+The setup script checks Node.js, creates `.env` from `.env.example` when missing, builds `dist/`, and installs or syncs into every harness it detects:
+
+- **Claude Code** — registers the `hstack-local` marketplace pointing at `dist/claude-code` and installs `hstack@hstack-local` at user scope.
+- **Cursor** — syncs into `~/.cursor/plugins/local/hstack/`.
+- **Codex CLI** — syncs `hstack-*` skills and agents into `~/.agents/` and `~/.codex/agents/`.
+- **Antigravity** — syncs into `~/.gemini/config/`.
+
+Options: `--check` verifies `dist/` without building or installing, `--skip-build` prints the summary only, `--no-env` skips `.env` creation, `--help`.
+
+Open a new session and invoke a skill with the syntax for your harness. The generator writes the same form into every bundled skill and agent.
+
+| Harness | Invocation |
+| --- | --- |
+| Claude Code | `/hstack:<skill>` — e.g. `/hstack:hstack-help`, `/hstack:hstack-setup` |
+| Cursor | `/hstack-<skill>` — e.g. `/hstack-help`, `/hstack-setup` |
+| Codex CLI | `$hstack-<skill>` — e.g. `$hstack-help`, `$hstack-setup` |
+| Antigravity | `/hstack-<skill>` — e.g. `/hstack-help`, `/hstack-setup` |
+
+## Build
+
+The generator uses the Node standard library only.
+
+```sh
+node scripts/build-harnesses.mjs            # build, then install/update detected harnesses
+node scripts/build-harnesses.mjs --build-only
 node scripts/build-harnesses.mjs --check
+npm run build
+npm run check
 ```
 
 Edit `core/`, `adapters/`, `automations/benny/`, `manifests/`, or `docs/` and rebuild. The build owns `dist/`. Deploy the whole selected layout, including its adapter and guides.
@@ -18,7 +48,7 @@ Edit `core/`, `adapters/`, `automations/benny/`, `manifests/`, or `docs/` and re
 | Harness | Install layout | Support triage |
 | --- | --- | --- |
 | Cursor | Copy `dist/cursor/` to `~/.cursor/plugins/local/hstack/` and enable it in Customize. | `/hstack-triage-issue-reports` |
-| Claude Code | Start a test session with `claude --plugin-dir ./dist/claude-code`, or add the generated local marketplace and install `hstack@hstack-local`. | `/hstack:hstack-triage-issue-reports` |
+| Claude Code | Run `node scripts/setup.mjs`, or start a test session with `claude --plugin-dir ./dist/claude-code`. | `/hstack:hstack-triage-issue-reports` |
 | Codex CLI | Copy `.agents/skills/hstack-*`, `.agents/hstack/`, and `.codex/agents/hstack-*.toml` from `dist/codex/` into the workspace. Merge the generated `AGENTS.md` entry into any existing file. | `$hstack-triage-issue-reports` |
 | Antigravity | Copy `.agents/skills/hstack-*`, `.agents/hstack/`, and `.agents/agents/hstack-*.md` from `dist/antigravity/` into the workspace. Merge the generated `.agents/AGENTS.md` entry into any existing file. | `/hstack-triage-issue-reports` |
 
