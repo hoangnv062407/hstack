@@ -1,92 +1,94 @@
-# Tiếp nhận yêu cầu từ Help Scout
+# Help Scout intake
 
-Xem [tài liệu gọi Benny từ ticket](08-goi-benny-tu-ticket.md) để tra cú pháp, app ID, hàng đợi, ping và các mẫu yêu cầu.
+> Vietnamese: [Read this page in Vietnamese](../vi/guide/07-tiep-nhan-helpscout.md)
 
-## Gọi Benny từ ticket
+See the [guide to calling Benny from a ticket](08-calling-benny-from-tickets.md) for syntax, app IDs, queues, notifications, and request examples.
 
-Trong Help Scout, mở ticket thuộc hộp thư đã cấu hình và chọn **Note**. Tài khoản viết note phải có User ID trong `HSTACK_HELPSCOUT_OPERATOR_IDS`. Bắt đầu note bằng `[hstack] [app-id]`, rồi mô tả việc cần làm. Ví dụ:
+## Calling Benny from a ticket
+
+In Help Scout, open a ticket in the configured mailbox and choose **Note**. The account writing the note must have its User ID in `HSTACK_HELPSCOUT_OPERATOR_IDS`. Start the note with `[hstack] [app-id]`, then describe the work. Example:
 
 ```text
-[hstack] [cart-drawer] Kiểm tra lỗi thêm sản phẩm vào giỏ, sửa và xác minh. Chỉ dùng Internal Note.
+[hstack] [cart-drawer] Investigate the add-to-cart error, fix it, and verify. Use Internal Notes only.
 ```
 
-Watcher dùng app ID trong cặp ngoặc vuông thứ hai để xếp lịch. Các lượt cùng project hoặc cùng ticket chạy lần lượt. Các lượt ở project khác có thể chạy song song. Nếu chỉ ghi `[hstack]` hoặc app ID chưa có trong bảng định tuyến, lượt đó chạy riêng để Benny phân loại. Tag trên ticket Help Scout hiện chưa tự chọn project cho watcher.
+The watcher uses the app ID in the second bracketed pair to schedule the run. Runs for the same project or the same ticket execute in order. Runs for different projects may execute in parallel. If the note contains only `[hstack]`, or an app ID that is not in the routing table, the run executes on its own so Benny can classify it. Help Scout tags do not currently select a project for the watcher.
 
-Benny mặc định lưu kết quả rồi thử gửi một @mention Help Scout cho người viết note khi lượt đạt **Đã hoàn thành**. Thêm `[silent]` để tắt ping cho lượt đó.
+Benny saves the result by default, then tries to send a Help Scout `@mention` to the note author when the run reaches **Completed**. Add `[silent]` to disable the notification for that run.
 
-Để xác minh lại một PR đã merge hoặc lỗi đã sửa (không sửa code hay tạo PR mới), dùng `[verify]` (ví dụ `[verify] [cart-drawer] Kiểm tra lại sau khi merge PR #33` hoặc `[verify] [silent] ...`). Lượt `[verify]` chạy ngay lập tức, không phải chờ hàng đợi và không chặn các lượt `[hstack]` khác.
+To re-verify a merged PR or an already-fixed issue (without changing code or opening a new PR), use `[verify]` (for example `[verify] [cart-drawer] Re-check after PR #33 merged`, or `[verify] [silent] ...`). A `[verify]` run starts immediately, does not wait in the queue, and does not block other `[hstack]` runs.
 
-Tra [bảng app ID, tag Help Scout và tệp config Benny](08-goi-benny-tu-ticket.md#app-id) để chọn cú pháp cho từng app. Tài liệu đó cũng có ví dụ cho hai lệnh tra cứu `[status]` và `[usage]`.
+See the [app ID, Help Scout tag, and Benny config table](08-calling-benny-from-tickets.md#app-id) to choose the syntax for each app. That guide also has examples for the `[status]` and `[usage]` lookup commands.
 
-### Đọc trạng thái
+### Reading the state
 
-- **Đã tiếp nhận yêu cầu** nghĩa là watcher đã tạo ghi chú theo dõi.
-- **Đang xếp hàng** cho biết vị trí và ticket đang chạy mà yêu cầu phải chờ. Số 1 là lượt kế tiếp trong nhóm đang chờ. Watcher cập nhật vị trí khi hàng đợi tiến lên.
-- **Đang xử lý** nghĩa là Benny đã bắt đầu. Kết quả cuối là **Đã hoàn thành**, **Bị chặn** hoặc **Gặp lỗi**.
+- **Request received** means the watcher created a tracking note.
+- **Queued** shows the position and the ticket the request is waiting for. Position 1 is the next run in the waiting group. The watcher updates the position as the queue advances.
+- **Running** means Benny has started. The final state is **Completed**, **Blocked**, or **Failed**.
 
-## Chuẩn bị tệp môi trường (`.env`)
+## Preparing the environment file (`.env`)
 
-Chép `.env.example` ở thư mục gốc repo `hstack` thành `.env` (đã nằm trong `.gitignore`), hoặc tạo tệp `%LOCALAPPDATA%\hstack-helpscout\watch.env`.
+Copy `.env.example` at the root of the `hstack` repository to `.env` (already covered by `.gitignore`), or create `%LOCALAPPDATA%\hstack-helpscout\watch.env`.
 
-Thứ tự chọn tệp môi trường của `watch-helpscout.ps1`:
+The order in which `watch-helpscout.ps1` selects environment files:
 
-1. Tham số `-EnvFile` nếu được truyền tường minh.
-2. Tệp `.env` ở gốc repo `hstack` (khuyên dùng).
-3. Tệp `%LOCALAPPDATA%\hstack-helpscout\watch.env` (nếu có thêm `%LOCALAPPDATA%\hstack-helpscout\cs-dashboard.env` thì tự nạp kèm).
+1. The `-EnvFile` parameter when explicitly passed.
+2. The `.env` file at the root of the `hstack` repository (recommended).
+3. `%LOCALAPPDATA%\hstack-helpscout\watch.env` (plus `%LOCALAPPDATA%\hstack-helpscout\cs-dashboard.env` when present).
 
-Với chạy thủ công trên terminal, truyền các tệp môi trường cho Node.js bằng tùy chọn `--env-file` theo đúng thứ tự trên.
+For manual terminal runs, pass the environment files to Node.js with the `--env-file` option in the same order.
 
-### Biến môi trường Help Scout
+### Help Scout environment variables
 
-| Biến | Giá trị |
+| Variable | Value |
 | --- | --- |
-| `HELPSCOUT_APP_ID`, `HELPSCOUT_APP_SECRET` | Thông tin xác thực OAuth (`client_credentials`) của Help Scout Inbox API. Có thể thay bằng `HELPSCOUT_ACCESS_TOKEN` nếu dùng token tĩnh. |
-| `HSTACK_HELPSCOUT_MAILBOX_ID` | ID dạng số của hộp thư Help Scout (ví dụ `331595`). |
-| `HSTACK_HELPSCOUT_OPERATOR_IDS` | Danh sách User ID nhân viên được phép gửi yêu cầu, phân cách bằng dấu phẩy. |
-| `HSTACK_HELPSCOUT_SINCE` | Mốc bắt đầu quét theo ISO 8601 có múi giờ (script Windows tự tạo `since.txt` nếu chưa đặt). |
-| `HSTACK_HELPSCOUT_STATE_DIR` | Thư mục riêng để lưu biên nhận, hàng đợi và nhật ký sự kiện ngoài Git (mặc định `%LOCALAPPDATA%\hstack-helpscout\state` khi chạy `watch-helpscout.ps1`). |
+| `HELPSCOUT_APP_ID`, `HELPSCOUT_APP_SECRET` | OAuth (`client_credentials`) credentials for the Help Scout Inbox API. You may use `HELPSCOUT_ACCESS_TOKEN` instead when using a static token. |
+| `HSTACK_HELPSCOUT_MAILBOX_ID` | The numeric ID of the Help Scout mailbox (for example `331595`). |
+| `HSTACK_HELPSCOUT_OPERATOR_IDS` | Comma-separated User IDs of staff allowed to submit requests. |
+| `HSTACK_HELPSCOUT_SINCE` | The scan start point in ISO 8601 with a time zone (the Windows script creates `since.txt` when unset). |
+| `HSTACK_HELPSCOUT_STATE_DIR` | A separate directory for receipts, queues, and event logs outside Git (defaults to `%LOCALAPPDATA%\hstack-helpscout\state` when running `watch-helpscout.ps1`). |
 
-### Biến môi trường Runner & Đường dẫn
+### Runner and path environment variables
 
-| Biến | Giá trị |
+| Variable | Value |
 | --- | --- |
-| `HSTACK_BENNY_RUNNER` | Đường dẫn tuyệt đối đến chương trình runner (ví dụ `C:/Users/<user>/.local/bin/claude.exe`). |
-| `HSTACK_BENNY_RUNNER_ARGS` | Mảng JSON các đối số đứng trước prompt (ví dụ `["--print"]` cho Claude Code hoặc `["exec"]` cho Codex). |
-| `HSTACK_BENNY_WORKSPACE` | Đường dẫn tuyệt đối đến workspace chứa các repo và `benny-config/` (ví dụ `D:/Agapi`). |
-| `HSTACK_BENNY_APP_ROUTES` | Đường dẫn tuyệt đối đến tệp JSON ánh xạ `app-id` sang đường dẫn tuyệt đối của tệp config Benny tương ứng. |
-| `HSTACK_BENNY_CONFIGURATION` | Đường dẫn tuyệt đối đến config Benny nếu watcher chỉ phục vụ một app và không đặt `HSTACK_BENNY_APP_ROUTES`. |
-| `HSTACK_BENNY_RUNS_DIR` | Thư mục lưu `logs/`, `raw/`, `evidence/`, `tmp/` của từng run (ví dụ `D:/hstack-helpscout/runs`). |
-| `HSTACK_BENNY_EFFORT` | Mức suy luận cho lượt `[hstack]` (`low`, `medium`, `high`). |
-| `HSTACK_BENNY_VERIFY_EFFORT` | Mức suy luận riêng cho lượt `[verify]` (ví dụ `low`). |
-| `HSTACK_BENNY_WORKER_EFFORT` | Mức suy luận cho `benny-repair-worker.mjs` (`low`, `medium`, `high`). |
-| `HSTACK_BENNY_SPAWN_STAGGER_MS` | Thời gian giãn cách giữa các lần mở runner đồng thời (mặc định `5000` ms). |
-| `MCP_TIMEOUT` | Thời gian chờ tối đa cho lệnh MCP (khuyên đặt `60000`). |
-| `HSTACK_CLAUDE_TRANSCRIPTS` | Tùy chọn nếu thư mục phiên Claude khác mặc định `~/.claude/projects/D--Agapi`. Watcher đọc thư mục này để trả lời `[usage]`. |
+| `HSTACK_BENNY_RUNNER` | Absolute path to the runner program (for example `C:/Users/<user>/.local/bin/claude.exe`). |
+| `HSTACK_BENNY_RUNNER_ARGS` | A JSON array of arguments placed before the prompt (for example `["--print"]` for Claude Code or `["exec"]` for Codex). |
+| `HSTACK_BENNY_WORKSPACE` | Absolute path to the workspace that holds the repositories and `benny-config/` (for example `D:/Agapi`). |
+| `HSTACK_BENNY_APP_ROUTES` | Absolute path to the JSON file that maps `app-id` to the absolute path of the corresponding Benny config file. |
+| `HSTACK_BENNY_CONFIGURATION` | Absolute path to a Benny config when the watcher serves a single app and `HSTACK_BENNY_APP_ROUTES` is not set. |
+| `HSTACK_BENNY_RUNS_DIR` | The directory for each run's `logs/`, `raw/`, `evidence/`, and `tmp/` (for example `D:/hstack-helpscout/runs`). |
+| `HSTACK_BENNY_EFFORT` | Reasoning level for `[hstack]` runs (`low`, `medium`, `high`). |
+| `HSTACK_BENNY_VERIFY_EFFORT` | Reasoning level for `[verify]` runs (for example `low`). |
+| `HSTACK_BENNY_WORKER_EFFORT` | Reasoning level for `benny-repair-worker.mjs` (`low`, `medium`, `high`). |
+| `HSTACK_BENNY_SPAWN_STAGGER_MS` | Delay between parallel runner starts (default `5000` ms). |
+| `MCP_TIMEOUT` | Maximum wait for an MCP command (recommended `60000`). |
+| `HSTACK_CLAUDE_TRANSCRIPTS` | Optional when the Claude session directory differs from the default `~/.claude/projects/D--Agapi`. The watcher reads this directory to answer `[usage]`. |
 
-### Biến môi trường Shopify Staging, Shop Test & 2FA
+### Shopify staging, Shop test, and 2FA environment variables
 
-| Biến | Giá trị |
+| Variable | Value |
 | --- | --- |
-| `HSTACK_STAGING_ORIGIN` | Origin HTTPS của shop staging (ví dụ `https://production-ykwcxpee.myshopify.com`). |
-| `HSTACK_STAGING_PASSWORD` | Mật khẩu storefront của shop staging để `sign-in-cs-dashboard.mjs staging` tự mở khóa khi gặp `/password`. |
-| `HSTACK_SHOP_TEST_EMAIL` | Email test dự phòng khi chưa có tệp `shop-test-accounts.json`. |
-| `HSTACK_SHOPIFY_TOTP_SECRET` | Chuỗi Base32 hoặc URI `otpauth://totp/...` để `fill-shopify-totp.mjs` tự điền mã 2FA Shopify Admin. Helper ưu tiên đọc từ biến môi trường, rồi lần lượt đến `shopify-totp.secret`, `cs-dashboard.env` và `watch.env` trong `%LOCALAPPDATA%\hstack-helpscout\`. |
+| `HSTACK_STAGING_ORIGIN` | The HTTPS origin of the staging shop (for example `https://production-ykwcxpee.myshopify.com`). |
+| `HSTACK_STAGING_PASSWORD` | The staging storefront password so `sign-in-cs-dashboard.mjs staging` can unlock a `/password` page automatically. |
+| `HSTACK_SHOP_TEST_EMAIL` | A fallback test email when `shop-test-accounts.json` is absent. |
+| `HSTACK_SHOPIFY_TOTP_SECRET` | A Base32 secret or `otpauth://totp/...` URI so `fill-shopify-totp.mjs` can fill the Shopify Admin 2FA code. The helper prefers the environment variable, then `shopify-totp.secret`, `cs-dashboard.env`, and `watch.env` under `%LOCALAPPDATA%\hstack-helpscout\`. |
 
-### Biến môi trường CS Dashboard
+### CS Dashboard environment variables
 
-Runner tự xác định thông tin đăng nhập dashboard theo tên app qua bộ biến:
+The runner resolves dashboard credentials by app name with this set:
 
 - `CS_DASHBOARD_<APP>_URL`
 - `CS_DASHBOARD_<APP>_USERNAME`
 - `CS_DASHBOARD_<APP>_PASSWORD`
 
-Với `<APP>` khớp các app đã cấu hình trong `.env.example`: `BOGO_PLUS`, `ADD_TO_CART`, `SNAP_CART_DRAWER`, `SNAP_B2B`, `SNAP_COD`, `SNAP_COUPON`, `SNAP_PRICE`, `WIZZ_NOTIFICATION_X`. Lưu ý giữ mật khẩu trong `.env` hoặc tệp môi trường riêng và không để lộ vào log hoặc ảnh chụp.
+`<APP>` matches the apps configured in `.env.example`: `BOGO_PLUS`, `ADD_TO_CART`, `SNAP_CART_DRAWER`, `SNAP_B2B`, `SNAP_COD`, `SNAP_COUPON`, `SNAP_PRICE`, `WIZZ_NOTIFICATION_X`. Keep passwords in `.env` or a separate environment file and never expose them in logs or screenshots.
 
-## Các tệp cấu hình riêng trong `%LOCALAPPDATA%\hstack-helpscout\`
+## Private configuration files in `%LOCALAPPDATA%\hstack-helpscout\`
 
-Ngoài `.env`, chuẩn bị các tệp JSON sau (ngoài Git):
+Besides `.env`, prepare the following JSON files (outside Git):
 
-1. **Bảng định tuyến `app-routes.json`** (trỏ bởi `HSTACK_BENNY_APP_ROUTES`): ánh xạ từng `app-id` (chữ thường, số, dấu gạch nối) sang đường dẫn tuyệt đối của tệp config Benny tương ứng:
+1. **Routing table `app-routes.json`** (pointed to by `HSTACK_BENNY_APP_ROUTES`): maps each `app-id` (lowercase letters, digits, hyphens) to the absolute path of the corresponding Benny config file:
 
 ```json
 {
@@ -95,7 +97,7 @@ Ngoài `.env`, chuẩn bị các tệp JSON sau (ngoài Git):
 }
 ```
 
-2. **Danh sách tài khoản Shop test `shop-test-accounts.json`**: mảng JSON các email tài khoản test được phép dùng khi thử nghiệm trên storefront:
+2. **Shop test account list `shop-test-accounts.json`**: a JSON array of test account emails allowed for storefront experiments:
 
 ```json
 [
@@ -104,41 +106,41 @@ Ngoài `.env`, chuẩn bị các tệp JSON sau (ngoài Git):
 ]
 ```
 
-Benny ưu tiên phiên Chrome đã đăng nhập đúng một tài khoản trong danh sách và kiểm tra danh tính trước khi thao tác. Nếu cần mã qua Gmail, Benny chỉ dùng hộp thư khớp với tài khoản đang xác minh.
+Benny prefers a Chrome session already signed in to one of the listed accounts and verifies the identity before acting. When a code must arrive by Gmail, Benny uses only the inbox that matches the account being verified.
 
-## Quy trình hoạt động và các lệnh helper
+## Operating flow and helper commands
 
-Trong mã nguồn `hstack`, script nằm tại `automations/benny/scripts/helpscout-intake.mjs`. Trong gói đã cài đặt, script nằm tại `benny/scripts/helpscout-intake.mjs` dưới thư mục tài liệu của harness.
+In the `hstack` source, the script lives at `automations/benny/scripts/helpscout-intake.mjs`. In an installed bundle, it lives at `benny/scripts/helpscout-intake.mjs` under the harness's documentation directory.
 
-Các lệnh chính dùng trong một lượt chạy hoặc khi debug:
+The main commands used during a run or while debugging:
 
-- `intake` / `watch`: quét hộp thư, tạo ghi chú tiếp nhận và phát việc cho runner.
-- `bootstrap KEY [APP_ID...]`: nạp ticket đã tiếp nhận, đếm số attachment, định tuyến app (`route`), đọc file config và chạy `preflight` trong một lần gọi.
-- `resume KEY`: nạp lại raw ticket và tiến độ từ biên nhận đã lưu.
-- `attachments KEY [OUTDIR] [--ids ID1,ID2] [--include-own]`: tải tệp đính kèm từ conversation (mặc định vào `HSTACK_BENNY_RAW_DIR/attachments`).
-- `stage KEY PHASE "DETAIL"`: ghi mốc vào `<KEY>.stages.jsonl`, `<KEY>.events.jsonl` và cập nhật ghi chú tiến độ trên Help Scout.
-- `update KEY` (JSON trên stdin): cập nhật báo cáo tiến độ hoặc kết quả cuối (`running`, `blocked`, `failed`, `done`).
-- `verify-note KEY`: đọc lại ghi chú sở hữu trên Help Scout để xác nhận trạng thái, section, attachment và `@mention`.
-- `attach KEY <đường-dẫn-tuyệt-đối>` và `mention KEY`: đính kèm bằng chứng và gửi `@mention` hoàn thành cho lượt chạy thủ công (khi chạy qua watcher, watcher tự upload các file trong `HSTACK_BENNY_EVIDENCE_DIR` dưới 10 MB và gửi `@mention` sau khi runner thoát).
-- `route [APP_ID...]`: kiểm tra nhanh bảng định tuyến cho một hoặc nhiều app ID.
+- `intake` / `watch`: scan the mailbox, create intake notes, and dispatch runs to the runner.
+- `bootstrap KEY [APP_ID...]`: load the accepted ticket, count attachments, route the app (`route`), read the config file, and run `preflight` in one call.
+- `resume KEY`: reload the raw ticket and progress from the saved receipt.
+- `attachments KEY [OUTDIR] [--ids ID1,ID2] [--include-own]`: download conversation attachments (defaults to `HSTACK_BENNY_RAW_DIR/attachments`).
+- `stage KEY PHASE "DETAIL"`: write a milestone to `<KEY>.stages.jsonl` and `<KEY>.events.jsonl`, and update the progress note on Help Scout.
+- `update KEY` (JSON on stdin): update the progress report or final result (`running`, `blocked`, `failed`, `done`).
+- `verify-note KEY`: re-read the owned note on Help Scout to confirm its state, section, attachments, and `@mention`.
+- `attach KEY <absolute-path>` and `mention KEY`: attach evidence and send the completion `@mention` for a manual run (when running through the watcher, the watcher uploads files in `HSTACK_BENNY_EVIDENCE_DIR` under 10 MB and sends the `@mention` after the runner exits).
+- `route [APP_ID...]`: quickly check the routing table for one or more app IDs.
 
-Mỗi lượt tiếp nhận xử lý một ghi chú và lưu biên nhận theo `<conversationId>-<noteId>`. Khi cần xóa ghi chú do agent tạo, yêu cầu agent điều phối thao tác trên giao diện Help Scout qua Chrome DevTools MCP để đối chiếu đúng ID ghi chú trước khi xóa.
+Each intake run handles one note and stores a receipt keyed by `<conversationId>-<noteId>`. When a note created by the agent must be deleted, ask the coordinating agent to perform the action in the Help Scout UI through Chrome DevTools MCP so it can match the exact note ID before deleting.
 
-Watcher lưu đầu ra và mã thoát của runner trong `runner-logs/<KEY>.log` (hoặc `<runDir>/runner.log`). Sau khi runner thoát, nếu ghi chú vẫn ở trạng thái tiếp nhận hoặc đang xử lý, watcher tự ghi trạng thái gặp lỗi vào chính ghi chú đó.
+The watcher stores the runner's output and exit code in `runner-logs/<KEY>.log` (or `<runDir>/runner.log`). After the runner exits, if the note is still in the received or running state, the watcher writes a failure state into that same note.
 
-Nếu hệ thống đã lưu biên nhận tiếp nhận nhưng chưa ghi được ID ghi chú phản hồi, kiểm tra cuộc hội thoại trên Help Scout trước khi thử lại vì lệnh `POST` có thể đã tạo ghi chú thành công.
+If the intake receipt was saved but the response note ID was not recorded, check the Help Scout conversation before retrying, because the `POST` may have created the note successfully.
 
-## Chạy chương trình theo dõi trong terminal
+## Running the watcher in a terminal
 
-Sau khi nạp `.env`, chạy lệnh sau từ thư mục gốc của `hstack`:
+After loading `.env`, run this from the `hstack` root:
 
 ```powershell
 node --env-file=.env automations/benny/scripts/helpscout-intake.mjs watch
 ```
 
-Watcher quét mỗi 20 giây khi API đáp ứng kịp. Vòng đầu dùng mốc `HSTACK_HELPSCOUT_SINCE`. Các vòng sau chỉ lấy ticket thay đổi kể từ mốc quét đã lưu, lùi thêm 2 phút để không sót thay đổi sát ranh giới. Khi Help Scout trả `429`, watcher đợi 60 giây rồi thử lại. Nhấn **Ctrl+C** để ngừng nhận yêu cầu mới và chờ các lượt đang chạy hoàn tất.
+The watcher scans every 20 seconds when the API keeps up. The first pass uses the `HSTACK_HELPSCOUT_SINCE` point. Later passes fetch only tickets changed since the saved scan point, backing up 2 minutes so changes near the boundary are not missed. When Help Scout returns `429`, the watcher waits 60 seconds and retries. Press **Ctrl+C** to stop accepting new requests and let running work finish.
 
-## Chạy nền trên Windows
+## Running in the background on Windows
 
 ```powershell
 .\automations\benny\scripts\watch-helpscout.ps1 start
@@ -147,10 +149,10 @@ Watcher quét mỗi 20 giây khi API đáp ứng kịp. Vòng đầu dùng mốc
 .\automations\benny\scripts\watch-helpscout.ps1 stop
 ```
 
-Có thể truyền `-EnvFile` và `-CredentialsEnvFile` để chỉ định tệp môi trường khác. Xem `watch.err` để biết lỗi API hoặc lỗi khởi chạy, `watch.log` để xem mã yêu cầu đã tiếp nhận, và `watch-update.log` để theo dõi quá trình tự cập nhật watcher. Dừng watcher trước khi thay thông tin xác thực.
+You can pass `-EnvFile` and `-CredentialsEnvFile` to select different environment files. Check `watch.err` for API or startup errors, `watch.log` for accepted request IDs, and `watch-update.log` to follow the watcher's self-update. Stop the watcher before changing credentials.
 
-Khi build cục bộ với marketplace `hstack-local` đã cài, chạy `node scripts/build-harnesses.mjs` để cập nhật Claude Code và xếp lịch cập nhật watcher Windows trong nền (watcher tự ngừng nhận lượt mới, hoàn tất lượt đang chạy rồi nạp bản mới). Dùng `--build-only` khi chỉ cần build ra `dist/`.
+When building locally with the `hstack-local` marketplace installed, run `node scripts/build-harnesses.mjs` to update Claude Code and schedule the Windows watcher update in the background (the watcher stops accepting new runs, finishes the current run, then loads the new build). Use `--build-only` when you only need `dist/`.
 
-### Quy tắc kiểm tra CS Dashboard trước khi sửa source
+### Rule: check the CS Dashboard before changing source
 
-Trước khi sửa source, Benny phải kiểm tra cài đặt hoặc override của CS Dashboard cho đúng app và shop. Nếu có phương án phù hợp, Benny kiểm chứng trước trên staging hoặc bằng thử nghiệm cục bộ trong trình duyệt. Nếu chọn sửa source, ghi chú kết quả phải nêu rõ cài đặt đã kiểm tra và lý do phương án CS Dashboard không đáp ứng yêu cầu.
+Before changing source, Benny must check the CS Dashboard settings or overrides for the correct app and shop. When an appropriate option exists, Benny verifies it on staging or through a local browser experiment first. If it chooses a source change, the result note must state which settings were checked and why the CS Dashboard option did not satisfy the request.

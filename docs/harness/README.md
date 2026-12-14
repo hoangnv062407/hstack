@@ -1,15 +1,17 @@
-# Adapter theo harness
+# Harness adapters
 
-Các playbook dùng chung mục tiêu và điều kiện hoàn thành. Adapter chỉ cho agent cách thực hiện các thao tác đó bằng công cụ của phiên đang chạy, chẳng hạn gọi một skill khác, giao việc cho subagent hoặc tách worktree.
+> Vietnamese: [Read this page in Vietnamese](../vi/harness/README.md)
 
-| File | Nội dung |
+Playbooks share the same goals and completion conditions. An adapter only tells the agent how to perform those actions with the tools of the current session, such as invoking another skill, delegating to a subagent, or splitting a worktree.
+
+| File | Contents |
 | --- | --- |
-| [Quy ước chung](../../adapters/shared.md) | Đọc skill đi kèm, giao việc có phạm vi, kiểm chứng qua Chrome DevTools MCP và áp dụng chính sách Benny. |
-| [Cursor](../../adapters/cursor.md) | Lệnh slash, subagent, model rule và đường dẫn workspace của Cursor. |
-| [Claude Code](../../adapters/claude-code.md) | Namespace plugin, công cụ `Agent`, cô lập worktree và model rule của Claude Code. |
-| [Codex CLI](../../adapters/codex.md) | Cách gọi skill bằng `$`, agent TOML, `AGENTS.md`, worktree và cách chạy một worker đọc qua `codex exec`. |
-| [Antigravity](../../adapters/antigravity.md) | Agent Markdown, thư mục `.agents/`, worktree và cách chạy phiên `agy` riêng khi được phép. |
+| [Shared conventions](../../adapters/shared.md) | Opening bundled skills, scoped delegation, verification through Chrome DevTools MCP, and applying the Benny policy. |
+| [Cursor](../../adapters/cursor.md) | Cursor slash commands, subagents, model rules, and workspace paths. |
+| [Claude Code](../../adapters/claude-code.md) | The plugin namespace, the `Agent` tool, worktree isolation, and Claude Code model rules. |
+| [Codex CLI](../../adapters/codex.md) | Calling skills with `$`, TOML agents, `AGENTS.md`, worktrees, and running a read-only worker through `codex exec`. |
+| [Antigravity](../../adapters/antigravity.md) | Markdown agents, the `.agents/` directory, worktrees, and running a separate `agy` session when authorized. |
 
-Generator chèn link tới `harness.md` vào mỗi `SKILL.md` đã build. Gói Cursor và Claude Code trỏ thẳng tới adapter tương ứng. Hai gói workspace dùng cùng một trang chọn Codex hoặc Antigravity, nên có thể cài chung phần skill và tài liệu.
+The generator inserts a link to `harness.md` into every built `SKILL.md`. The Cursor and Claude Code bundles point directly at their own adapter. The two workspace bundles share one page that selects Codex or Antigravity, so the skill and documentation tree can be installed once.
 
-Adapter là hướng dẫn cho agent. Quyền thật đến từ harness, sandbox và cấu hình MCP của phiên. Khi một trường gọi công cụ hoặc model không có trên host, đọc quy ước chung để chọn cách chạy tương ứng hoặc ghi nhận phần thiếu bằng chứng.
+Adapters are guidance for the agent. Real permissions come from the harness, the sandbox, and the session's MCP configuration. When a tool or model field is unavailable on the host, read the shared conventions to choose the matching behavior or record the missing evidence.

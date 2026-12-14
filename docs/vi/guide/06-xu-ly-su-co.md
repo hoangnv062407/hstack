@@ -1,5 +1,7 @@
 # Xử lý sự cố
 
+> Bản tiếng Anh: [English](../../guide/06-troubleshooting.md)
+
 | Triệu chứng | Cách kiểm tra |
 | --- | --- |
 | Skill không hiện | Chạy `node scripts/setup.mjs` để cài lại vào harness đang dùng, rồi kiểm tra cú pháp gọi theo [bảng cú pháp](01-cai-dat.md#3-cú-pháp-gọi-skill-theo-harness), tên thư mục đã cài và vị trí workspace. Mở phiên mới rồi tìm `hstack-help` trong danh sách skill. |

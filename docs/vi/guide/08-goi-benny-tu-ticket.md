@@ -1,6 +1,8 @@
 # Gọi Benny từ ticket Help Scout
 
-Tài liệu này dành cho nhân viên hỗ trợ gửi yêu cầu cho Benny bằng Internal Note. Dùng [hướng dẫn vận hành watcher](07-helpscout-intake.md) để cài đặt, cấp quyền hoặc xử lý lỗi hệ thống.
+> Bản tiếng Anh: [English](../../guide/08-calling-benny-from-tickets.md)
+
+Tài liệu này dành cho nhân viên hỗ trợ gửi yêu cầu cho Benny bằng Internal Note. Dùng [hướng dẫn vận hành watcher](07-tiep-nhan-helpscout.md) để cài đặt, cấp quyền hoặc xử lý lỗi hệ thống.
 
 ## Gửi yêu cầu đầu tiên
 

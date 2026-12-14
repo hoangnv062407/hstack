@@ -1,26 +1,28 @@
-# Dùng hstack-mode
+# Using hstack-mode
 
-`hstack-mode` đọc mục tiêu, chọn playbook và gọi các skill cần thiết theo từng bước. Dùng [bảng cú pháp theo harness](01-cai-dat.md#3-cú-pháp-gọi-skill-theo-harness) trong trang cài đặt và thay `hstack-help` bằng `hstack-mode`.
+> Vietnamese: [Read this page in Vietnamese](../vi/guide/02-dung-hstack-mode.md)
 
-Một yêu cầu tốt nêu hành vi đang sai hoặc cần bổ sung, điều kiện hoàn thành có thể kiểm tra và giới hạn thao tác. Ví dụ, trong Codex:
+`hstack-mode` reads the goal, picks a playbook, and calls the skills each step needs. Use the [per-harness syntax table](01-installation.md#3-invocation-syntax-per-harness) in the installation guide and replace `hstack-help` with `hstack-mode`.
+
+A good request states the behavior that is wrong or missing, a completion condition that can pass or fail, and the limits on what may change. For example, in Codex:
 
 ```text
-$hstack-mode Kiểm tra vì sao bộ lọc mất lựa chọn sau khi tải lại trang.
-Tái hiện bằng dữ liệu test, rồi sửa trong worktree riêng.
-Hoàn thành khi bộ lọc giữ đúng lựa chọn sau reload và luồng xóa bộ lọc vẫn hoạt động.
+$hstack-mode Investigate why the filter loses its selection after a page reload.
+Reproduce with test data, then fix it in a separate worktree.
+Done when the filter keeps its selection after reload and the clear-filter flow still works.
 ```
 
-| Công việc | Playbook thường dùng |
+| Task | Playbook usually used |
 | --- | --- |
-| Giải thích hành vi hoặc tìm nguyên nhân | Investigation |
-| Tái hiện và sửa lỗi có triệu chứng cụ thể | Bug fix |
-| Thêm hành vi mới | Feature |
-| Đổi cấu trúc, giữ hành vi hiện tại | Refactoring |
-| Chẩn đoán chậm với phép đo cụ thể | Perf issue |
-| Ước lượng hoặc chia một thay đổi thành nhiều giai đoạn | Multi-phase plan |
+| Explain behavior or find the cause | Investigation |
+| Reproduce and fix a bug with a concrete symptom | Bug fix |
+| Add new behavior | Feature |
+| Change structure while keeping current behavior | Refactoring |
+| Diagnose slowness with a concrete measurement | Perf issue |
+| Estimate or split a change into phases | Multi-phase plan |
 
-Xem [router và danh sách playbook](../../core/skills/hoang-mode/SKILL.md) để biết điều kiện chọn từng nhánh. Khi chuyển chủ đề trong cùng phiên, nói rõ đây là việc mới và nêu mục tiêu mới để router chọn lại playbook.
+Read the [router and playbook list](../../core/skills/hoang-mode/SKILL.md) for the conditions that select each branch. When the topic changes mid-session, say explicitly that this is new work and state the new goal so the router can re-select a playbook.
 
-Chọn skill trực tiếp khi bạn đã biết mình cần thao tác nào. `hstack-architect` phác thảo cấu trúc dữ liệu và ranh giới module. `hstack-tdd` dẫn dắt thay đổi bằng kiểm thử hành vi. `hstack-deslop` rà phần diff trước khi commit. Các nguyên tắc trong router giúp agent quyết định bước nào cần prototype, đo đạc hoặc đối chiếu độc lập.
+Invoke a skill directly when you already know which operation you need. `hstack-architect` sketches data structures and module boundaries. `hstack-tdd` drives a change with behavior tests. `hstack-deslop` reviews the diff before a commit. The principles in the router help the agent decide which step needs a prototype, a measurement, or an independent cross-check.
 
-Với ticket Help Scout, bắt đầu từ [Benny](04-benny.md) để luồng chạy dùng đúng tab, đúng staging và đúng quyền xuất bản.
+For Help Scout tickets, start with [Benny](04-benny-workflow.md) so the run uses the right tab, the right staging environment, and the right publication permissions.

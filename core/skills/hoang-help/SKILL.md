@@ -35,7 +35,7 @@ When the model rule is missing and it matters, ask whether the user wants to pic
 
 ## Get set up
 
-1. Follow the [installation guide](../../../docs/guide/01-cai-dat.md).
+1. Follow the [installation guide](../../../docs/guide/01-installation.md).
 2. Run [`/setup-hstack`](../setup-hstack/SKILL.md). Use it to set optional model overrides for this host. Use the verification authoring skills when the project needs reusable proof.
 3. Start a real task with `/hoang-mode`, a goal, and a check that can pass or fail.
 
@@ -127,7 +127,7 @@ Playbooks are step lists inside `/hoang-mode`, not skills, so they have no slash
 - "full autopilot on this queue" runs Autopilot-full. "autopilot, don't merge" runs Autopilot-stack.
 - "run the eval playbook" runs Eval.
 
-Without `/hoang-mode`, a phrase such as "babysit this pr" can start Cursor's own skill for the same job instead. The Playbooks section of [`hoang-mode`](../hoang-mode/SKILL.md) lists every playbook. [The verification guide](../../../docs/guide/03-kiem-chung.md) covers verification and draft PR publication.
+Without `/hoang-mode`, a phrase such as "babysit this pr" can start Cursor's own skill for the same job instead. The Playbooks section of [`hoang-mode`](../hoang-mode/SKILL.md) lists every playbook. [The verification guide](../../../docs/guide/03-verification.md) covers verification and draft PR publication.
 
 hstack has no planning skill. Cursor's Plan Mode works alongside it. For work that spans phases or stacked PRs, asking `/hoang-mode` for a plan runs the [Multi-phase plan playbook](../hoang-mode/playbooks/multi-phase-plan.md), which writes the plan and doesn't implement it. For a design question, the Prototype playbook or `/architect` settles it in code first.
 
@@ -143,10 +143,10 @@ Principles are one-rule skills that `/hoang-mode` reads and cites in its replies
 | Runs cost more than expected | See the cost paragraph under Get set up. |
 | A skill didn't load on its own | Invoke it through the host's skill selector or ask the router to load it for the relevant task. |
 | Parallel agents overwrote each other | Give each agent its own worktree, or run them as cloud agents, which each get their own machine. |
-| An overnight run moved but finished nothing | `/loop` needs a check that can pass or fail, not a duration. See [troubleshooting](../../../docs/guide/06-xu-ly-su-co.md). |
+| An overnight run moved but finished nothing | `/loop` needs a check that can pass or fail, not a duration. See [troubleshooting](../../../docs/guide/06-troubleshooting.md). |
 | The reply claims success from a green build | Ask for the real command, flow, stored value, or profile. That's the prove-it-works principle. |
 
-For a run that drifts, [`references/prompting.md`](references/prompting.md) has one-line steers. [Troubleshooting](../../../docs/guide/06-xu-ly-su-co.md) covers common installation and runtime failures.
+For a run that drifts, [`references/prompting.md`](references/prompting.md) has one-line steers. [Troubleshooting](../../../docs/guide/06-troubleshooting.md) covers common installation and runtime failures.
 
 ## Make hstack my own
 
@@ -155,7 +155,7 @@ For a run that drifts, [`references/prompting.md`](references/prompting.md) has 
 - `/hoang-mode write a skill for <workflow>` runs the authoring playbook. The eval playbook tests a skill change blind.
 - Fix a misbehaving skill in its own PR, not inside the feature work where it went wrong.
 
-[The customization guide](../../../docs/guide/05-tuy-chinh.md) covers each of these.
+[The customization guide](../../../docs/guide/05-customization.md) covers each of these.
 
 ## Reply
 
