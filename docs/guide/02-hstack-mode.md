@@ -50,8 +50,37 @@ What happens next:
 2. It writes a throughput checkpoint: blocking steps first, independent workstreams, shared mutable state, and the smallest safe split.
 3. It delegates the implementation to a feature-model subagent with a concrete scope, or to `arena` when several designs are plausible.
 4. It verifies on the real surface: UI through Chrome DevTools MCP, CLI through the runtime, backend through its API or event log.
-5. It rebases into small ordered commits and runs the PR playbook.
+5. It builds and runs the adversarial matrix below, fanning the scenarios out to workers and fixing what they prove.
+6. It rebases into small ordered commits and runs the PR playbook.
 
-Verification is part of the feature, not a follow-up. Use `hstack-create-verification-skill` when the app needs a reusable journey, and read [03 · Verification and draft PR](03-verification.md) for the evidence bar. If the design is contested, ask `hstack-mode` to run `interrogate` before shipping.
+### Adversarial feature testing
+
+A new feature is not done when the happy path works. Build a scenario matrix, fan it out, and run it on the real surface before calling the feature done.
+
+| Area | Cases to cover |
+| --- | --- |
+| UI/UX | desktop and mobile, empty/loading/error/success states, long text, locale and timezone, keyboard and accessibility, FOUC/z-index/scroll-lock, rapid clicks and races, CLS/LCP/INP |
+| Core behavior | happy path, boundary values, invalid input, permissions, refresh and persistence, defaults and feature flags |
+| Cross-feature | interactions with discounts, gifts, cart, checkout, other apps or blocks; shared `localStorage`, metafields, and cart properties; precedence and duplicate payloads |
+| Regression | existing flows that must stay byte-identical, plus adjacent flows named in the ticket |
+
+**Fan out the scenario writers.** Use `hstack-swarm` (or direct `hstack-agent` delegates) to give each worker one slice: UI/UX, functional boundaries, cross-feature integration, and failure injection. Every brief names the scope, how to drive the app, the evidence to return, and requires a `PASS`, `ISSUES`, or `BLOCKED` result. A worker that can prove a defect reports every issue it can prove, with reproduction steps and evidence.
+
+**Run, don't read.** Workers exercise the real surface (Chrome DevTools MCP, CLI runtime, API or event log), not just the diff. When a case will be re-run, they write it as a durable scenario or script. A gap is reported as a gap; the case is never weakened to make it pass.
+
+**Gate and keep.** Fix what the matrix finds, re-run it, and keep the cases that proved real bugs. Turn them into a project-local verification skill with `hstack-create-verification-skill`; its feature map and `cross-feature-interactions.md` / `perf-and-ui-ux.md` files are where those scenarios live for the next change. The feature is done only when the matrix passes on the named surfaces, cross-feature cases pass, and the regression set is unchanged.
+
+Example request that asks for the matrix (Codex syntax):
+
+```text
+$hstack-mode Add per-shop delivery-date hints to the cart drawer.
+Read the existing cart-render path first. Keep current totals and gift logic byte-identical.
+Then build and run an adversarial test matrix:
+UI/UX states, functional boundaries, cross-feature interactions with discounts, gifts, cart, and checkout, and failure injection.
+Spawn a worker per slice. Each worker drives the real storefront and returns PASS, ISSUES, or BLOCKED with evidence and reproducible edge cases.
+Done when the matrix passes on desktop and mobile, the regression set is unchanged, and the durable cases are saved in verify-<app>.
+```
+
+Verification is part of the feature, not a follow-up. Read [03 · Verification and draft PR](03-verification.md) for the evidence bar. If the design is contested, ask `hstack-mode` to run `interrogate` before shipping.
 
 For Help Scout tickets, start with [Benny](04-benny-workflow.md) so the run uses the right tab, the right staging environment, and the right publication permissions.
