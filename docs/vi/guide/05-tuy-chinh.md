@@ -1,5 +1,7 @@
 # Tùy chỉnh hstack
 
+> Bản tiếng Anh: [English](../../guide/05-customization.md)
+
 | Nội dung cần đổi | Nguồn cần sửa |
 | --- | --- |
 | Hành vi chung của một skill hoặc playbook | `core/skills/` |

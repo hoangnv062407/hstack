@@ -1,5 +1,7 @@
 # Kiểm chứng và mở draft PR
 
+> Bản tiếng Anh: [English](../../guide/03-verification.md)
+
 Ghi trước một hành vi phân biệt bản lỗi với bản đúng. Với lỗi UI, ghi đường dẫn, viewport, thao tác chính xác, trạng thái quan sát được và yêu cầu mạng liên quan. Với CLI hoặc backend, chạy lệnh hay hành trình qua runtime thực và giữ đầu ra đủ để đối chiếu.
 
 1. Chạy bản gốc và ghi lại triệu chứng. Với Benny, tái hiện hai lần từ trạng thái đã reset trên Shopify staging.
@@ -9,4 +11,4 @@ Ghi trước một hành vi phân biệt bản lỗi với bản đúng. Với l
 
 Có thể tạo skill `verify-<app>` bằng `hstack-create-verification-skill` để lưu cách chạy app, fixture và các hành trình chính. Với một thuộc tính cần chứng minh trong phạm vi mô hình, dùng `hstack-create-formal-verification-skill`.
 
-Khi người dùng đã yêu cầu xuất bản, [playbook mở PR](../../core/skills/hoang-mode/playbooks/opening-a-pr.md) yêu cầu draft, tiêu đề kỹ thuật và body rỗng. Giữ bằng chứng support ở kênh riêng và xác nhận lại trạng thái draft sau khi mở. Chính sách cho ticket Help Scout nằm trong [quy tắc Benny](../../automations/benny/policy.md).
+Khi người dùng đã yêu cầu xuất bản, [playbook mở PR](../../../core/skills/hoang-mode/playbooks/opening-a-pr.md) yêu cầu draft, tiêu đề kỹ thuật và body rỗng. Giữ bằng chứng support ở kênh riêng và xác nhận lại trạng thái draft sau khi mở. Chính sách cho ticket Help Scout nằm trong [quy tắc Benny](../../../automations/benny/policy.md).

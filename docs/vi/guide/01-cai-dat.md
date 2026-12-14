@@ -1,5 +1,7 @@
 # Cài đặt hstack
 
+> Bản tiếng Anh: [English](../../guide/01-installation.md)
+
 Tài liệu này hướng dẫn cài đặt trọn bộ `hstack` (các skill kỹ thuật, playbook và luồng Benny) từ đầu trên máy local.
 
 ## 1. Yêu cầu hệ thống
@@ -151,5 +153,5 @@ gh auth status
 
 Sau đó mở phiên harness mới và gọi help skill theo [bảng cú pháp](#3-cú-pháp-gọi-skill-theo-harness) để kiểm tra skill đã nạp. Thử gọi `list_pages` qua Chrome DevTools MCP để chắc chắn kết nối trình duyệt hoạt động. Nếu cần đổi model mặc định theo vai trò, gọi skill setup (`/hstack:hstack-setup`, `/hstack-setup` hoặc `$hstack-setup` tùy harness).
 
-- [Tiếp theo · Dùng hstack-mode](02-hstack-mode.md)
+- [Tiếp theo · Dùng hstack-mode](02-dung-hstack-mode.md)
 - [Thiết lập Benny & cấu hình từng app](04-benny.md)

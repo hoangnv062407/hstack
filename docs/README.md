@@ -1,24 +1,26 @@
-# Tài liệu hstack
+# hstack documentation
 
-hstack dùng chung các skill và playbook kỹ thuật trên Cursor, Claude Code, Codex CLI và Antigravity. Benny bổ sung luồng xử lý ticket Help Scout trên Shopify staging.
+> Vietnamese: [Read this page in Vietnamese](vi/README.md)
 
-| Bạn muốn | Tài liệu |
+hstack shares engineering skills and playbooks across Cursor, Claude Code, Codex CLI, and Antigravity. Benny adds a Help Scout ticket workflow for Shopify staging.
+
+| What you want | Guide |
 | --- | --- |
-| Chuẩn bị môi trường, build và cài cho harness đang dùng | [01 · Cài đặt](guide/01-cai-dat.md) |
-| Chọn playbook và viết yêu cầu dễ kiểm chứng | [02 · Dùng hstack-mode](guide/02-hstack-mode.md) |
-| Hiểu adapter chọn lệnh, agent và worktree thế nào | [Adapter theo harness](harness/README.md) |
-| Kiểm chứng bản sửa và chuẩn bị draft PR | [03 · Kiểm chứng và mở draft PR](guide/03-kiem-chung.md) |
-| Cấu hình workspace, `benny-config` và script hỗ trợ Benny | [04 · Luồng Benny](guide/04-benny.md) |
-| Thêm skill hoặc đổi adapter | [05 · Tùy chỉnh hstack](guide/05-tuy-chinh.md) |
-| Xử lý lỗi cài đặt, MCP, preflight, worktree hoặc staging | [06 · Xử lý sự cố](guide/06-xu-ly-su-co.md) |
-| Cấu hình `.env`, thông tin đăng nhập và vận hành watcher Help Scout | [07 · Tiếp nhận yêu cầu từ Help Scout](guide/07-helpscout-intake.md) |
-| Gọi Benny từ ticket, tra app ID và sao chép mẫu lệnh | [08 · Gọi Benny từ ticket Help Scout](guide/08-goi-benny-tu-ticket.md) |
+| Prepare the environment, build, and install for your harness | [01 · Installation](guide/01-installation.md) |
+| Pick a playbook and write requests that are easy to verify | [02 · Using hstack-mode](guide/02-hstack-mode.md) |
+| Understand how adapters choose commands, agents, and worktrees | [Harness adapters](harness/README.md) |
+| Verify a fix and prepare a draft PR | [03 · Verification and draft PR](guide/03-verification.md) |
+| Configure the workspace, `benny-config`, and Benny helper scripts | [04 · Benny workflow](guide/04-benny-workflow.md) |
+| Add a skill or change an adapter | [05 · Customizing hstack](guide/05-customization.md) |
+| Troubleshoot installation, MCP, preflight, worktrees, or staging | [06 · Troubleshooting](guide/06-troubleshooting.md) |
+| Configure `.env`, credentials, and the Help Scout watcher | [07 · Help Scout intake](guide/07-helpscout-intake.md) |
+| Call Benny from a ticket, look up app IDs, and copy request examples | [08 · Calling Benny from a Help Scout ticket](guide/08-calling-benny-from-tickets.md) |
 
-## Lộ trình setup từ đầu
+## Setup path from scratch
 
-1. Cài điều kiện tiên quyết, chạy `npm run setup` (hoặc `node scripts/setup.mjs`) để build và cài vào harness đang dùng, rồi gắn Chrome DevTools MCP theo [01 · Cài đặt](guide/01-cai-dat.md).
-2. Tạo cấu hình `benny-config/<app>.json` cho từng app và kiểm tra bằng `preflight.mjs validate` theo [04 · Luồng Benny](guide/04-benny.md).
-3. Tạo `.env`, `app-routes.json`, `shop-test-accounts.json` và chạy watcher theo [07 · Tiếp nhận yêu cầu từ Help Scout](guide/07-helpscout-intake.md).
-4. Tra cú pháp kích hoạt và danh sách app ID trong [08 · Gọi Benny từ ticket Help Scout](guide/08-goi-benny-tu-ticket.md).
+1. Install the prerequisites, run `npm run setup` (or `node scripts/setup.mjs`) to build and install into your harness, then attach Chrome DevTools MCP per [01 · Installation](guide/01-installation.md).
+2. Create a `benny-config/<app>.json` file for each app and validate it with `preflight.mjs validate` per [04 · Benny workflow](guide/04-benny-workflow.md).
+3. Create `.env`, `app-routes.json`, and `shop-test-accounts.json`, then start the watcher per [07 · Help Scout intake](guide/07-helpscout-intake.md).
+4. Look up trigger syntax and app IDs in [08 · Calling Benny from a Help Scout ticket](guide/08-calling-benny-from-tickets.md).
 
-Cách tổ chức tài liệu dựa trên [pstack docs](https://github.com/cursor/plugins/tree/main/pstack/docs). Các lệnh, đường dẫn và quy tắc vận hành trong bộ này áp dụng cho hstack.
+The documentation layout follows [pstack docs](https://github.com/cursor/plugins/tree/main/pstack/docs). The commands, paths, and operating rules in this bundle apply to hstack.

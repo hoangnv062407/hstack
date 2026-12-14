@@ -1,8 +1,10 @@
 # hstack
 
+> Tiếng Việt: [README tiếng Việt](README.vi.md)
+
 hstack bundles engineering playbooks adapted from [pstack](https://github.com/cursor/plugins/tree/main/pstack), plus a local Help Scout support workflow for Shopify development and staging stores.
 
-[Tài liệu hstack](docs/README.md) gồm hướng dẫn cài đặt, adapter theo harness, kiểm chứng bản sửa và luồng Benny.
+Read the [hstack documentation](docs/README.md) ([tiếng Việt](docs/vi/README.md)) for installation, per-harness adapters, fix verification, and the Benny workflow.
 
 ## Quick start
 
@@ -58,4 +60,4 @@ Run `hstack-mode` for general engineering. For support, start with `hstack-setup
 
 The source carries the [hstack license](LICENSE). Bundled `deslop` carries its own upstream license in its skill directory.
 
-For staff-triggered intake, see [how to call Benny from a Help Scout ticket](docs/guide/08-goi-benny-tu-ticket.md) and the [watcher setup guide](docs/guide/07-helpscout-intake.md).
+For staff-triggered intake, see [how to call Benny from a Help Scout ticket](docs/guide/08-calling-benny-from-tickets.md) and the [watcher setup guide](docs/guide/07-helpscout-intake.md).

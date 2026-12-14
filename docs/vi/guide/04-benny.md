@@ -1,5 +1,7 @@
 # Từ ticket Help Scout đến bản sửa với Benny
 
+> Bản tiếng Anh: [English](../../guide/04-benny-workflow.md)
+
 Benny tự động hóa (hoặc chạy theo yêu cầu) quy trình từ ticket Help Scout đến tái hiện, sửa lỗi, quay/chụp bằng chứng và mở draft PR. Tài liệu này mô tả cấu trúc workspace, cấu hình từng app và các script hỗ trợ.
 
 ## 1. Cấu trúc workspace
@@ -20,7 +22,7 @@ D:\Agapi\
 
 ## 2. Cấu hình `benny-config/<app>.json`
 
-Dùng `hstack-setup-benny` hoặc chép từ [config mẫu](../../automations/benny/templates/configuration.example.json) để tạo config cho từng app.
+Dùng `hstack-setup-benny` hoặc chép từ [config mẫu](../../../automations/benny/templates/configuration.example.json) để tạo config cho từng app.
 
 ### Các trường chính
 
@@ -100,4 +102,4 @@ Trong gói đã cài, các script nằm dưới `<benny-scripts>` (`benny/script
 2. Chạy `hstack-triage-issue-reports` với conversation đang mở và đường dẫn config. Kết quả `ready` cung cấp triệu chứng, hành vi mong đợi, dấu hiệu xác nhận lỗi và fixture cần dựng. Nếu thiếu dữ liệu, giữ kết quả `needs-evidence` hoặc `blocked`.
 3. Chạy `hstack-reproduce-and-fix-issues` với kết quả `ready` và cùng config. Benny kiểm tra CS Dashboard trước, sau đó mới tạo worktree qua `benny-worktree.mjs` nếu cần sửa source. Nếu đạt toàn bộ kiểm tra, Benny mặc định mở draft PR với thân rỗng.
 
-Help Scout mặc định chỉ đọc. Chỉ coordinator được phép thêm một Internal Note khi bạn yêu cầu rõ hoặc khi chạy qua watcher. Xem đầy đủ quy tắc tại [Benny policy](../../automations/benny/policy.md) và cấu hình chạy nền tại [07 · Tiếp nhận yêu cầu từ Help Scout](07-helpscout-intake.md).
+Help Scout mặc định chỉ đọc. Chỉ coordinator được phép thêm một Internal Note khi bạn yêu cầu rõ hoặc khi chạy qua watcher. Xem đầy đủ quy tắc tại [Benny policy](../../../automations/benny/policy.md) và cấu hình chạy nền tại [07 · Tiếp nhận yêu cầu từ Help Scout](07-tiep-nhan-helpscout.md).
