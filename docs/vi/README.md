@@ -7,7 +7,7 @@ hstack dùng chung các skill và playbook kỹ thuật trên Cursor, Claude Cod
 | Bạn muốn | Tài liệu |
 | --- | --- |
 | Chuẩn bị môi trường, build và cài cho harness đang dùng | [01 · Cài đặt](guide/01-cai-dat.md) |
-| Chọn playbook và viết yêu cầu dễ kiểm chứng | [02 · Dùng hstack-mode](guide/02-dung-hstack-mode.md) |
+| Chọn playbook, viết yêu cầu dễ kiểm chứng và phát triển chức năng mới | [02 · Dùng hstack-mode](guide/02-dung-hstack-mode.md) |
 | Hiểu adapter chọn lệnh, agent và worktree thế nào | [Adapter theo harness](harness/README.md) |
 | Kiểm chứng bản sửa và chuẩn bị draft PR | [03 · Kiểm chứng và mở draft PR](guide/03-kiem-chung.md) |
 | Cấu hình workspace, `benny-config` và script hỗ trợ Benny | [04 · Luồng Benny](guide/04-benny.md) |
