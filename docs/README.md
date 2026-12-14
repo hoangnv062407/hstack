@@ -7,7 +7,7 @@ hstack shares engineering skills and playbooks across Cursor, Claude Code, Codex
 | What you want | Guide |
 | --- | --- |
 | Prepare the environment, build, and install for your harness | [01 · Installation](guide/01-installation.md) |
-| Pick a playbook and write requests that are easy to verify | [02 · Using hstack-mode](guide/02-hstack-mode.md) |
+| Pick a playbook, write verifiable requests, and develop a new feature | [02 · Using hstack-mode](guide/02-hstack-mode.md) |
 | Understand how adapters choose commands, agents, and worktrees | [Harness adapters](harness/README.md) |
 | Verify a fix and prepare a draft PR | [03 · Verification and draft PR](guide/03-verification.md) |
 | Configure the workspace, `benny-config`, and Benny helper scripts | [04 · Benny workflow](guide/04-benny-workflow.md) |
