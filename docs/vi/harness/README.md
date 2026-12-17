@@ -11,7 +11,8 @@ Các playbook dùng chung mục tiêu và điều kiện hoàn thành. Adapter c
 | [Claude Code](../../../adapters/claude-code.md) | Namespace plugin, công cụ `Agent`, cô lập worktree và model rule của Claude Code. |
 | [Codex CLI](../../../adapters/codex.md) | Cách gọi skill bằng `$`, agent TOML, `AGENTS.md`, worktree và cách chạy một worker đọc qua `codex exec`. |
 | [Antigravity](../../../adapters/antigravity.md) | Agent Markdown, thư mục `.agents/`, worktree và cách chạy phiên `agy` riêng khi được phép. |
+| [Command Code](../../../adapters/command-code.md) | Skill `/hstack-…`, thư mục `.commandcode/`, công cụ `agent`, worktree, cấu hình model/effort và `AGENTS.md`. |
 
-Generator chèn link tới `harness.md` vào mỗi `SKILL.md` đã build. Gói Cursor và Claude Code trỏ thẳng tới adapter tương ứng. Hai gói workspace dùng cùng một trang chọn Codex hoặc Antigravity, nên có thể cài chung phần skill và tài liệu.
+Generator chèn link tới `harness.md` vào mỗi `SKILL.md` đã build. Gói Cursor, Claude Code và Command Code trỏ thẳng tới adapter tương ứng. Hai gói workspace Codex và Antigravity dùng cùng một trang chọn Codex hoặc Antigravity, nên có thể cài chung phần skill và tài liệu.
 
 Adapter là hướng dẫn cho agent. Quyền thật đến từ harness, sandbox và cấu hình MCP của phiên. Khi một trường gọi công cụ hoặc model không có trên host, đọc quy ước chung để chọn cách chạy tương ứng hoặc ghi nhận phần thiếu bằng chứng.

@@ -62,7 +62,9 @@ async function tool(name, args = {}) {
 
 function existingSignInPage(pages) {
   for (const line of pages.split('\n')) {
-    const page = /^\s*(\d+):.*\((https?:\/\/[^\s]+)\)(.*)$/.exec(line);
+    const page =
+      /^\s*(\d+):.*\((https?:\/\/[^\s)]+)\)(.*)$/.exec(line) ||
+      /^\s*(\d+):\s*(https?:\/\/\S+)(.*)$/.exec(line);
     if (!page) continue;
     const pageContext = /\bisolatedContext=(\S+)/.exec(page[3])?.[1];
     if (pageContext !== (staging ? context : undefined)) continue;

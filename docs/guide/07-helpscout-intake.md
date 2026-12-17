@@ -52,8 +52,8 @@ For manual terminal runs, pass the environment files to Node.js with the `--env-
 
 | Variable | Value |
 | --- | --- |
-| `HSTACK_BENNY_RUNNER` | Absolute path to the runner program (for example `C:/Users/<user>/.local/bin/claude.exe`). |
-| `HSTACK_BENNY_RUNNER_ARGS` | A JSON array of arguments placed before the prompt (for example `["--print"]` for Claude Code or `["exec"]` for Codex). |
+| `HSTACK_BENNY_RUNNER` | Absolute path to the runner program (for example `C:/Users/<user>/.local/bin/claude.exe` or `C:/Users/<user>/AppData/Roaming/npm/cmdc.cmd`). |
+| `HSTACK_BENNY_RUNNER_ARGS` | A JSON array of arguments placed before the prompt (for example `["--print"]` for Claude Code, `["-p", "--yolo", "--trust"]` for Command Code, or `["exec"]` for Codex). |
 | `HSTACK_BENNY_WORKSPACE` | Absolute path to the workspace that holds the repositories and `benny-config/` (for example `D:/Agapi`). |
 | `HSTACK_BENNY_APP_ROUTES` | Absolute path to the JSON file that maps `app-id` to the absolute path of the corresponding Benny config file. |
 | `HSTACK_BENNY_CONFIGURATION` | Absolute path to a Benny config when the watcher serves a single app and `HSTACK_BENNY_APP_ROUTES` is not set. |

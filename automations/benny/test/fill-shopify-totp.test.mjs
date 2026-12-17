@@ -152,6 +152,30 @@ test('pickAuthPageId prefers verification challenge tabs and supports explicit p
   assert.equal(pickAuthPageId('1: Example (https://example.com)'), null);
 });
 
+test('pickAuthPageId detects untitled bare-URL verification challenge tabs', () => {
+  const pages = [
+    '## Pages',
+    '5: https://admin.shopify.com/challenges/user_verification?token=abc&return_url=https%3A%2F%2Fadmin.shopify.com%2Fstore%2Fproduction-ykwcxpee',
+    '7: hoang2nd · Wi BOGO+ · Shopify (https://admin.shopify.com/store/hoang2nd/apps/discos-smart-bogo-cart-upsell/app/campaigns/multipack)',
+  ].join('\n');
+
+  assert.deepEqual(pickAuthPageId(pages), {
+    pageId: 5,
+    origin: 'https://admin.shopify.com',
+  });
+  assert.deepEqual(pickAuthPageId(pages, '5'), { pageId: 5 });
+
+  const selectedBare = [
+    '## Pages',
+    '7: hoang2nd · Wi BOGO+ · Shopify (https://admin.shopify.com/store/hoang2nd)',
+    '5: https://admin.shopify.com/challenges/user_verification?token=abc [selected]',
+  ].join('\n');
+  assert.deepEqual(pickAuthPageId(selectedBare), {
+    pageId: 5,
+    origin: 'https://admin.shopify.com',
+  });
+});
+
 test('buildInlineFillScript produces a zero-arg function that fills the OTP input', () => {
   const script = buildInlineFillScript('123456');
   assert.match(script, /^\(\) => \(/);

@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { buildWorktree, prepareWorktree, removeWorktree } from '../scripts/benny-worktree.mjs';
+import { buildWorktree, cleanupUnusedWorktree, prepareWorktree, removeWorktree } from '../scripts/benny-worktree.mjs';
 
 const gitEnv = {
   ...process.env,
@@ -203,6 +203,107 @@ test('prepareWorktree copies untracked local dev config without overwriting exis
     const second = prepareWorktree(configPath, 'local-cfg', { workspace, install: false, build: false });
     assert.deepEqual(second.copiedLocalConfig, []);
     assert.equal(readFileSync(join(second.worktreePath, '.env'), 'utf8'), 'DATABASE_URL=postgres://custom\n');
+  } finally {
+    if (prevGlobal === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+    else process.env.GIT_CONFIG_GLOBAL = prevGlobal;
+  }
+});
+
+test('removeWorktree removes worktree with nested node_modules and orphaned directories without .git', () => {
+  const prevGlobal = process.env.GIT_CONFIG_GLOBAL;
+  process.env.GIT_CONFIG_GLOBAL = gitEnv.GIT_CONFIG_GLOBAL;
+  try {
+    const { workspace, repoDir, configPath } = setupFixture();
+
+    const wt = prepareWorktree(configPath, 'with-nm', { workspace, install: true, build: false });
+    mkdirSync(join(wt.worktreePath, 'node_modules', 'pkg', 'sub'), { recursive: true });
+    writeFileSync(join(wt.worktreePath, 'node_modules', 'pkg', 'sub', 'index.js'), 'module.exports = 1;\n');
+
+    const removedWt = removeWorktree(configPath, wt.worktreePath, { workspace });
+    assert.equal(removedWt.removed, true);
+    assert.equal(existsSync(wt.worktreePath), false);
+    const worktreeList = git(repoDir, ['worktree', 'list', '--porcelain']);
+    assert.equal(worktreeList.includes('with-nm'), false);
+
+    const orphan = prepareWorktree(configPath, 'orphan-dir', { workspace, install: false, build: false });
+    execFileSync('node', ['-e', `require('fs').rmSync(${JSON.stringify(join(orphan.worktreePath, '.git'))}, { force: true })`]);
+    mkdirSync(join(orphan.worktreePath, 'node_modules', 'leftover'), { recursive: true });
+    writeFileSync(join(orphan.worktreePath, 'node_modules', 'leftover', 'file.js'), 'x\n');
+
+    const removedOrphan = removeWorktree(configPath, orphan.worktreePath, { workspace });
+    assert.equal(removedOrphan.removed, true);
+    assert.equal(existsSync(orphan.worktreePath), false);
+    const listAfterOrphan = git(repoDir, ['worktree', 'list', '--porcelain']);
+    assert.equal(listAfterOrphan.includes('orphan-dir'), false);
+  } finally {
+    if (prevGlobal === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+    else process.env.GIT_CONFIG_GLOBAL = prevGlobal;
+  }
+});
+
+test('prepareWorktree waits for live prepare lock and clears stale dead-PID lock', async () => {
+  const prevGlobal = process.env.GIT_CONFIG_GLOBAL;
+  process.env.GIT_CONFIG_GLOBAL = gitEnv.GIT_CONFIG_GLOBAL;
+  try {
+    const { workspace, configPath } = setupFixture();
+    const worktreeRoot = join(workspace, '.benny-worktrees');
+    mkdirSync(worktreeRoot, { recursive: true });
+
+    const staleLock = join(worktreeRoot, '.demo-app-stale-lock.prepare.lock');
+    writeFileSync(staleLock, '9999999');
+    const staleResult = prepareWorktree(configPath, 'stale-lock', { workspace, install: false, build: false });
+    assert.equal(staleResult.reused, false);
+    assert.equal(existsSync(staleLock), false);
+
+    const liveLock = join(worktreeRoot, '.demo-app-live-lock.prepare.lock');
+    const holder = spawn(process.execPath, [
+      '-e',
+      `const fs = require('fs'); fs.writeFileSync(${JSON.stringify(liveLock)}, String(process.pid)); setTimeout(() => { fs.rmSync(${JSON.stringify(liveLock)}, { force: true }); }, 800);`
+    ], { stdio: 'ignore', windowsHide: true });
+    while (!existsSync(liveLock)) {
+      await new Promise(r => setTimeout(r, 20));
+    }
+
+    const startedAt = Date.now();
+    const lockedResult = prepareWorktree(configPath, 'live-lock', { workspace, install: false, build: false, lockTimeoutMs: 10000 });
+    assert.equal(lockedResult.reused, false);
+    assert.ok(Date.now() - startedAt >= 500, 'expected prepareWorktree to wait for live lock release');
+    assert.equal(existsSync(liveLock), false);
+    await new Promise(resolve => holder.once('close', resolve));
+  } finally {
+    if (prevGlobal === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+    else process.env.GIT_CONFIG_GLOBAL = prevGlobal;
+  }
+});
+
+test('cleanupUnusedWorktree removes clean worktree and preserves worktrees with uncommitted or unpushed changes', () => {
+  const prevGlobal = process.env.GIT_CONFIG_GLOBAL;
+  process.env.GIT_CONFIG_GLOBAL = gitEnv.GIT_CONFIG_GLOBAL;
+  try {
+    const { workspace, configPath } = setupFixture();
+
+    const cleanWt = prepareWorktree(configPath, 'clean-run', { workspace, install: false, build: false });
+    const cleanRes = cleanupUnusedWorktree(configPath, 'clean-run', { workspace });
+    assert.equal(cleanRes.removed, true);
+    assert.equal(cleanRes.reason, 'clean');
+    assert.equal(existsSync(cleanWt.worktreePath), false);
+
+    const dirtyWt = prepareWorktree(configPath, 'dirty-run', { workspace, install: false, build: false });
+    writeFileSync(join(dirtyWt.worktreePath, 'README.md'), 'modified\n');
+    const dirtyRes = cleanupUnusedWorktree(configPath, 'dirty-run', { workspace });
+    assert.equal(dirtyRes.removed, false);
+    assert.equal(dirtyRes.reason, 'has_local_changes');
+    assert.equal(existsSync(dirtyWt.worktreePath), true);
+
+    const branchWt = prepareWorktree(configPath, 'branch-run', { workspace, install: false, build: false });
+    git(branchWt.worktreePath, ['checkout', '-b', 'fix/test-branch']);
+    writeFileSync(join(branchWt.worktreePath, 'new-file.txt'), 'committed\n');
+    git(branchWt.worktreePath, ['add', 'new-file.txt']);
+    git(branchWt.worktreePath, ['commit', '-m', 'local commit']);
+    const branchRes = cleanupUnusedWorktree(configPath, 'branch-run', { workspace });
+    assert.equal(branchRes.removed, false);
+    assert.equal(branchRes.reason, 'has_local_changes');
+    assert.equal(existsSync(branchWt.worktreePath), true);
   } finally {
     if (prevGlobal === undefined) delete process.env.GIT_CONFIG_GLOBAL;
     else process.env.GIT_CONFIG_GLOBAL = prevGlobal;

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { execFileSync, spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
+import { closeSync, copyFileSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, writeSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { validateConfig } from './preflight.mjs';
@@ -97,7 +97,7 @@ function resolveBaseRef(repoPath, baseBranch) {
 }
 
 function resolveTarget(data, worktreePath, targetName) {
-  const defaultInstall = pm => (pm === 'pnpm' ? 'pnpm install --frozen-lockfile' : 'npm ci');
+  const defaultInstall = pm => (pm === 'pnpm' ? 'pnpm install --frozen-lockfile --prefer-offline' : 'npm ci --prefer-offline --no-audit --no-fund');
   const topInstall = data.worktree?.installCommand ?? defaultInstall(data.worktree?.packageManager);
   const topBuild = data.worktree?.buildCommand ?? null;
   const topAssets = data.worktree?.overrideAssets ?? [];
@@ -152,63 +152,164 @@ function copyLocalDevConfig(repoPath, worktreePath) {
   return copied;
 }
 
-export function prepareWorktree(configPath, runName, { workspace = process.cwd(), install = true, build = false, target } = {}) {
+function isPidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error?.code === 'EPERM';
+  }
+}
+
+function syncSleep(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+function prepareLockPath(worktreeRoot, repoPath, runName) {
+  return join(worktreeRoot, `.${basename(repoPath)}-${runName}.prepare.lock`);
+}
+
+function acquirePrepareLock(lockPath, { timeoutMs = 15 * 60 * 1000, pollMs = 250 } = {}) {
+  mkdirSync(dirname(lockPath), { recursive: true });
+  const deadline = Date.now() + timeoutMs;
+  while (true) {
+    try {
+      const fd = openSync(lockPath, 'wx');
+      try {
+        writeSync(fd, String(process.pid));
+      } finally {
+        closeSync(fd);
+      }
+      return () => {
+        rmSync(lockPath, { force: true });
+      };
+    } catch (error) {
+      if (error?.code !== 'EEXIST') throw error;
+      let ownerPid = NaN;
+      try {
+        ownerPid = Number(readFileSync(lockPath, 'utf8').trim());
+      } catch {
+        ownerPid = NaN;
+      }
+      if (!isPidAlive(ownerPid)) {
+        rmSync(lockPath, { force: true });
+        continue;
+      }
+      if (Date.now() >= deadline) {
+        throw new Error(`Timed out waiting for worktree prepare lock: ${lockPath}`);
+      }
+      syncSleep(pollMs);
+    }
+  }
+}
+
+export function prepareWorktree(configPath, runName, { workspace = process.cwd(), install = true, build = false, target, lockTimeoutMs } = {}) {
   if (!runName || !/^[a-zA-Z0-9._-]+$/.test(runName)) {
     throw new Error('Provide a valid runName matching /^[a-zA-Z0-9._-]+$/.');
   }
   const { data, repoPath, worktreeRoot } = loadContext(configPath, workspace);
   const worktreePath = join(worktreeRoot, `${basename(repoPath)}-${runName}`);
-  let reused = false;
-  const baseRef = resolveBaseRef(repoPath, data.repository.baseBranch);
+  const release = acquirePrepareLock(prepareLockPath(worktreeRoot, repoPath, runName), lockTimeoutMs ? { timeoutMs: lockTimeoutMs } : undefined);
+  try {
+    let reused = false;
+    const baseRef = resolveBaseRef(repoPath, data.repository.baseBranch);
 
-  if (existsSync(worktreePath)) {
-    assertLinkedWorktree(worktreePath, repoPath);
-    assertRealNodeModules(worktreePath);
-    reused = true;
-  } else {
-    mkdirSync(worktreeRoot, { recursive: true });
-    git(repoPath, ['worktree', 'add', '--detach', worktreePath, baseRef]);
-  }
-
-  const resolvedWorktree = realpathSync(worktreePath);
-  const copiedLocalConfig = copyLocalDevConfig(repoPath, resolvedWorktree);
-  const resolvedTarget = resolveTarget(data, resolvedWorktree, target);
-  const baselineSha = git(resolvedWorktree, ['rev-parse', 'HEAD']);
-
-  let installed = false;
-  let installSkipped;
-  if (install) {
-    const hasRealNodeModules = assertRealNodeModules(resolvedTarget.targetDir);
-    if (reused && hasRealNodeModules) {
-      installSkipped = 'already_installed';
+    if (existsSync(worktreePath)) {
+      assertLinkedWorktree(worktreePath, repoPath);
+      assertRealNodeModules(worktreePath);
+      reused = true;
     } else {
-      runShell(resolvedTarget.installCommand, resolvedTarget.targetDir, 'install');
-      installed = true;
+      mkdirSync(worktreeRoot, { recursive: true });
+      git(repoPath, ['worktree', 'add', '--detach', worktreePath, baseRef]);
     }
-  }
 
-  let built = false;
-  if (build && typeof resolvedTarget.buildCommand === 'string' && resolvedTarget.buildCommand.trim()) {
-    runShell(resolvedTarget.buildCommand, resolvedTarget.targetDir, 'build');
-    built = true;
-  }
-  const overrideAssets = inspectOverrideAssets(resolvedWorktree, resolvedTarget.overrideAssets);
+    const resolvedWorktree = realpathSync(worktreePath);
+    const copiedLocalConfig = copyLocalDevConfig(repoPath, resolvedWorktree);
+    const resolvedTarget = resolveTarget(data, resolvedWorktree, target);
+    const baselineSha = git(resolvedWorktree, ['rev-parse', 'HEAD']);
 
-  return {
-    repoPath,
-    worktreePath: resolvedWorktree,
-    target: resolvedTarget.target,
-    targetDir: resolvedTarget.targetDir,
-    availableTargets: Object.keys(data.worktree?.targets ?? {}),
-    baseRef,
-    baselineSha,
-    reused,
-    installed,
-    ...(installSkipped ? { installSkipped } : {}),
-    built,
-    copiedLocalConfig,
-    overrideAssets
-  };
+    let installed = false;
+    let installSkipped;
+    if (install) {
+      const hasRealNodeModules = assertRealNodeModules(resolvedTarget.targetDir);
+      if (reused && hasRealNodeModules) {
+        installSkipped = 'already_installed';
+      } else {
+        runShell(resolvedTarget.installCommand, resolvedTarget.targetDir, 'install');
+        installed = true;
+      }
+    }
+
+    let built = false;
+    if (build && typeof resolvedTarget.buildCommand === 'string' && resolvedTarget.buildCommand.trim()) {
+      runShell(resolvedTarget.buildCommand, resolvedTarget.targetDir, 'build');
+      built = true;
+    }
+    const overrideAssets = inspectOverrideAssets(resolvedWorktree, resolvedTarget.overrideAssets);
+
+    return {
+      repoPath,
+      worktreePath: resolvedWorktree,
+      target: resolvedTarget.target,
+      targetDir: resolvedTarget.targetDir,
+      availableTargets: Object.keys(data.worktree?.targets ?? {}),
+      baseRef,
+      baselineSha,
+      reused,
+      installed,
+      ...(installSkipped ? { installSkipped } : {}),
+      built,
+      copiedLocalConfig,
+      overrideAssets
+    };
+  } finally {
+    release();
+  }
+}
+
+export function cleanupUnusedWorktree(configPath, runName, { workspace = process.cwd(), lockTimeoutMs } = {}) {
+  if (!runName || !/^[a-zA-Z0-9._-]+$/.test(runName)) {
+    throw new Error('Provide a valid runName matching /^[a-zA-Z0-9._-]+$/.');
+  }
+  const { data, repoPath, worktreeRoot } = loadContext(configPath, workspace);
+  const worktreePath = join(worktreeRoot, `${basename(repoPath)}-${runName}`);
+  const release = acquirePrepareLock(prepareLockPath(worktreeRoot, repoPath, runName), lockTimeoutMs ? { timeoutMs: lockTimeoutMs } : undefined);
+  try {
+    if (!existsSync(worktreePath)) {
+      return { removed: false, reason: 'not_found', worktreePath };
+    }
+    if (!existsSync(join(worktreePath, '.git'))) {
+      removeWorktree(configPath, worktreePath, { workspace });
+      return { removed: true, reason: 'orphaned', worktreePath };
+    }
+    const status = git(worktreePath, ['status', '--porcelain']);
+    if (status) {
+      return { removed: false, reason: 'has_local_changes', worktreePath };
+    }
+    const branch = git(worktreePath, ['rev-parse', '--abbrev-ref', 'HEAD']);
+    if (branch === 'HEAD') {
+      const headSha = git(worktreePath, ['rev-parse', 'HEAD']);
+      const baseSha = git(repoPath, ['rev-parse', resolveBaseRef(repoPath, data.repository.baseBranch)]);
+      if (headSha !== baseSha) {
+        return { removed: false, reason: 'has_local_changes', worktreePath };
+      }
+    } else {
+      let unpushedCount = 1;
+      try {
+        unpushedCount = Number(git(worktreePath, ['rev-list', '--count', '@{u}..HEAD']));
+      } catch {
+        unpushedCount = 1;
+      }
+      if (!Number.isFinite(unpushedCount) || unpushedCount > 0) {
+        return { removed: false, reason: 'has_local_changes', worktreePath };
+      }
+    }
+    removeWorktree(configPath, worktreePath, { workspace });
+    return { removed: true, reason: 'clean', worktreePath };
+  } finally {
+    release();
+  }
 }
 
 export function removeWorktree(configPath, worktreePath, { workspace = process.cwd() } = {}) {
@@ -218,7 +319,33 @@ export function removeWorktree(configPath, worktreePath, { workspace = process.c
   if (!isInside(resolvedRoot, resolvedTarget)) {
     throw new Error(`Refusing to remove path outside worktree root (${resolvedRoot}): ${resolvedTarget}`);
   }
-  git(repoPath, ['worktree', 'remove', '--force', resolvedTarget]);
+  try {
+    git(repoPath, ['worktree', 'remove', '--force', resolvedTarget]);
+  } catch {
+    // On Windows, `git worktree remove --force` often deletes `.git` and fails with
+    // "Directory not empty" when `node_modules` is present, or fails if `.git` is already gone.
+  }
+  if (existsSync(resolvedTarget)) {
+    try {
+      rmSync(resolvedTarget, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
+    } catch {
+      // Fallback below for Windows long paths / transient locks.
+    }
+    if (existsSync(resolvedTarget) && process.platform === 'win32') {
+      try {
+        execFileSync('cmd.exe', ['/d', '/s', '/c', `rmdir /s /q "${resolvedTarget}"`], {
+          windowsHide: true,
+          stdio: 'ignore'
+        });
+      } catch {
+        // Checked below.
+      }
+    }
+  }
+  git(repoPath, ['worktree', 'prune']);
+  if (existsSync(resolvedTarget)) {
+    throw new Error(`Failed to remove worktree directory (files may be locked by another process): ${resolvedTarget}`);
+  }
   return { removed: true, worktreePath: resolvedTarget };
 }
 

@@ -172,7 +172,9 @@ export function pickAuthPageId(pagesText, explicitPageId) {
   if (typeof pagesText === 'string' && pagesText.trim()) {
     let order = 0;
     for (const line of pagesText.split(/\r?\n/)) {
-      const match = /^\s*(\d+):.*\((https?:\/\/[^\s)]+)\)(.*)$/.exec(line);
+      const match =
+        /^\s*(\d+):.*\((https?:\/\/[^\s)]+)\)(.*)$/.exec(line) ||
+        /^\s*(\d+):\s*(https?:\/\/\S+)(.*)$/.exec(line);
       if (!match) continue;
       const pageId = Number(match[1]);
       let url;

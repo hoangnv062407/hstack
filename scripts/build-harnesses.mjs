@@ -23,12 +23,14 @@ const targets = {
   "claude-code": { skills: "skills", agents: "agents", docs: "hstack", modelRule: "~/.claude/rules/hstack-models.md" },
   codex: { skills: ".agents/skills", agents: ".codex/agents", docs: ".agents/hstack", modelRule: ".agents/hstack/hstack-models.md" },
   antigravity: { skills: ".agents/skills", agents: ".agents/agents", docs: ".agents/hstack", modelRule: ".agents/hstack/hstack-models.md" },
+  "command-code": { skills: ".commandcode/skills", agents: ".commandcode/agents", docs: ".commandcode/hstack", modelRule: "~/.commandcode/hstack/hstack-models.md" },
 };
 const installs = {
   cursor: "From the hstack source, run `node scripts/setup.mjs`, or copy this plugin directory to `~/.cursor/plugins/local/hstack/` and enable hstack in Customize.",
   "claude-code": "From the hstack source, run `node scripts/setup.mjs` to build and install `hstack@hstack-local` at user scope. To test this folder without installing, start a session with `claude --plugin-dir <path-to-this-directory>`.",
   codex: "From the hstack source, run `node scripts/setup.mjs`. To install by hand, copy `.agents/` and `.codex/agents/` into the target workspace and merge the provided guidance into the workspace's `AGENTS.md`.",
   antigravity: "From the hstack source, run `node scripts/setup.mjs`. To install by hand, copy `.agents/` into the target workspace and merge the provided `.agents/AGENTS.md` guidance. Start a new session in that workspace.",
+  "command-code": "From the hstack source, run `node scripts/setup.mjs` to sync `hstack-*` skills and agents into `~/.commandcode/skills/` and `~/.commandcode/agents/`, with docs in `~/.commandcode/hstack/`. To install in one workspace instead, copy this folder's `.commandcode/` into the workspace root and merge the provided `.commandcode/AGENTS.md` guidance.",
 };
 
 function walk(directory, source = false) {
@@ -176,11 +178,20 @@ function renderSkill(files, skill, target) {
     const text = bytes.toString("utf8");
     if (local !== "SKILL.md") return rewriteMarkdown(text, target, path);
     const { metadata, body } = splitDocument(text, path);
-    const frontmatter = rewriteMarkdown(metadata.replace(/^name:.*$/m, "name: " + name), target, path);
+    let metadataText = metadata.replace(/^name:.*$/m, "name: " + name);
+    if (target.platform === "command-code" && skill.support) {
+      metadataText = metadataText.split("\n")
+        .filter(line => !/^disable-model-invocation:[ \t]*true[ \t]*$/.test(line)).join("\n")
+        .replace(/\n+$/, "");
+    }
+    const frontmatter = rewriteMarkdown(metadataText, target, path);
     const docs = posix.relative(posix.dirname(path), target.docs);
     const guide = "Read the [harness adapter](" + docs + "/harness.md) before following this skill.";
     const policy = skill.support ? "\n\nRead the [Benny policy](" + docs + "/benny/policy.md) and [workflow setup](" + docs + "/benny/README.md)." : "";
-    return "---\n" + frontmatter + "\n---\n\n" + guide + policy + "\n\n" + rewriteMarkdown(body.trimStart(), target, path);
+    const workspaceHint = target.platform === "command-code"
+      ? "\n\nIf `read_file` rejects `~/.commandcode/hstack/...` as outside the workspace and `hstack/` exists in the workspace, read the same files from `hstack/dist/command-code/.commandcode/hstack/...` directly."
+      : "";
+    return "---\n" + frontmatter + "\n---\n\n" + guide + policy + workspaceHint + "\n\n" + rewriteMarkdown(body.trimStart(), target, path);
   });
 }
 
@@ -197,7 +208,11 @@ function renderAgents(files, platform, target) {
         + "\n" + permissions + "developer_instructions = " + JSON.stringify(instructions) + "\n");
     } else {
       const fields = platform === "cursor" ? metadata.split("\n").filter(line => /^(?:model|is_background):/.test(line))
-        : platform === "antigravity" ? ["subagent: true", "mainAgent: false"] : [];
+        : platform === "antigravity" ? ["subagent: true", "mainAgent: false"]
+        : platform === "command-code" ? [
+          "tools: " + JSON.stringify(name === "hoang-agent" ? "*" : "read_file, read_directory, grep, glob"),
+          ...(name === "hoang-agent" ? ["background: true"] : []),
+        ] : [];
       append(files, path, ["---", "name: " + agent, "description: " + JSON.stringify(summary), ...fields, "---", "", instructions, ""].join("\n"));
     }
   }
@@ -214,10 +229,11 @@ function render(platform, layout) {
   const files = new Map();
   for (const skill of skills) renderSkill(files, skill, target);
   renderAgents(files, platform, target);
-  for (const name of ["shared", "cursor", "claude-code", "codex", "antigravity"]) {
+  for (const name of ["shared", "cursor", "claude-code", "codex", "antigravity", "command-code"]) {
     append(files, posix.join(target.docs, name + ".md"), readText("adapters/" + name + ".md"));
   }
-  const adapter = target.skills.startsWith(".")
+  const sharedWorkspace = platform === "codex" || platform === "antigravity";
+  const adapter = sharedWorkspace
     ? "Select the [Codex](codex.md) or [Antigravity](antigravity.md) adapter for the active host."
     : "Read the [" + platform + " adapter](" + platform + ".md).";
   append(files, posix.join(target.docs, "harness.md"), "# Active harness\n\n" + adapter + "\n");
@@ -244,6 +260,10 @@ function render(platform, layout) {
   if (platform === "codex" || platform === "antigravity") {
     append(files, platform === "codex" ? "AGENTS.md" : ".agents/AGENTS.md",
       "# hstack\n\nRead the [harness adapter](" + (platform === "codex" ? target.docs : "hstack") + "/harness.md) when using a bundled hstack skill.\n");
+  }
+  if (platform === "command-code") {
+    append(files, ".commandcode/AGENTS.md",
+      "# hstack\n\nRead the [harness adapter](hstack/harness.md) when using a bundled hstack skill.\n");
   }
   return files;
 }
@@ -436,6 +456,16 @@ function syncAntigravity() {
   console.log("Synced Antigravity skills and agents to " + agyRoot + ".");
 }
 
+function syncCommandCode() {
+  const commandCodeRoot = join(homedir(), ".commandcode");
+  if (!lstatSync(commandCodeRoot, { throwIfNoEntry: false })?.isDirectory()) return;
+  const source = join(dist, "command-code", ".commandcode");
+  syncPrefixedEntries(join(source, "skills"), join(commandCodeRoot, "skills"), "hstack-");
+  syncDirectory(join(source, "hstack"), join(commandCodeRoot, "hstack"));
+  syncPrefixedEntries(join(source, "agents"), join(commandCodeRoot, "agents"), "hstack-");
+  console.log("Synced Command Code skills and agents to " + commandCodeRoot + ".");
+}
+
 function verifyExistingDist() {
   const info = lstatSync(dist, { throwIfNoEntry: false });
   if (!info) return false;
@@ -544,6 +574,7 @@ try {
     syncCursor();
     syncCodex();
     syncAntigravity();
+    syncCommandCode();
   }
 } catch (error) {
   console.error(error.message);

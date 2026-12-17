@@ -29,11 +29,21 @@ function lastPhase(markers) {
 async function readRuns({ stateDir, runsDir, conversation, mailbox, history, activeKeys }) {
   const pattern = new RegExp(`^${conversation}-[1-9]\\d*\\.json$`);
   const notes = new Map(history.map(note => [String(note.id), note]));
-  const files = (await readdir(stateDir)).filter(name => pattern.test(name));
+  const mergedKeys = new Set();
+  for (const thread of history) {
+    if (thread.type !== 'note' || typeof thread.body !== 'string') continue;
+    const match = /^Hstack \u00b7 ([1-9]\d*-[1-9]\d*) \u00b7 /.exec(thread.body.replace(/^<p>/i, ''));
+    if (match && !match[1].startsWith(conversation + '-')) mergedKeys.add(match[1]);
+  }
+  const stateFiles = new Set((await readdir(stateDir)).filter(name => pattern.test(name)));
+  for (const key of mergedKeys) stateFiles.add(key + '.json');
+  const files = [...stateFiles];
   const runs = await Promise.all(files.map(async file => {
     const key = file.slice(0, -5);
-    const receipt = JSON.parse(await readFile(join(stateDir, file), 'utf8'));
-    if (receipt.kind || receipt.conversation !== conversation || receipt.mailbox !== mailbox) return null;
+    const raw = await optionalText(join(stateDir, file));
+    if (!raw) return null;
+    const receipt = JSON.parse(raw);
+    if (receipt.kind || receipt.mailbox !== mailbox || (receipt.conversation !== conversation && !mergedKeys.has(key))) return null;
     const marker = `Hstack · ${key} · `;
     const note = notes.get(String(receipt.ownNote));
     const text = note?.type === 'note' && typeof note.body === 'string'
@@ -81,7 +91,7 @@ export async function renderTicketQuery(command, context) {
     return '<strong>Tiến độ Benny</strong><br>' + lines.join('<br>');
   }
   const usage = await report({ stateDir: context.stateDir, transcriptDir: context.transcriptDir,
-    conversationId: context.conversation });
+    conversationId: context.conversation, keys: runs.map(run => run.key) });
   const byKey = new Map((usage.tickets[0]?.runs ?? []).map(run => [run.key, run]));
   const sum = zero();
   let elapsed = 0;
@@ -102,9 +112,9 @@ export async function renderTicketQuery(command, context) {
   rows.push(['Tổng', '', measuredTime ? duration(elapsed) : '—',
     ...fields.map(field => missingUsage < runs.length ? number(sum[field]) : '—'),
     missingUsage < runs.length ? number(totalTokens(sum)) : '—']);
-  const headings = ['Lượt Benny', 'Trạng thái', 'Thời gian Claude', 'Input', 'Ghi cache', 'Đọc cache', 'Output', 'Tổng token'];
+  const headings = ['Lượt Benny', 'Trạng thái', 'Thời gian', 'Input', 'Ghi cache', 'Đọc cache', 'Output', 'Tổng token'];
   const row = (cells, tag) => '<tr>' + cells.map(cell => `<${tag}>${escape(cell)}</${tag}>`).join('') + '</tr>';
-  return '<strong>Thống kê Claude theo lượt</strong><br><table><thead>' + row(headings, 'th') +
+  return '<strong>Thống kê theo lượt</strong><br><table><thead>' + row(headings, 'th') +
     '</thead><tbody>' + rows.map(cells => row(cells, 'td')).join('') + '</tbody></table>' +
     'Thời gian tính từ lúc runner bắt đầu, không tính thời gian xếp hàng. ' +
     'Tổng token cộng input, ghi cache, đọc cache và output. Dấu — là thiếu dữ liệu. ' +

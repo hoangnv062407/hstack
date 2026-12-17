@@ -21,11 +21,13 @@ Tài khoản viết note phải có **Help Scout User ID** trong `HSTACK_HELPSCO
 | `[hstack]` | Có | Đặt ở đầu Internal Note. Cú pháp này chấp nhận chữ hoa hoặc chữ thường. |
 | `[app-id]` | Khuyến nghị khi biết app | Đặt ngay sau `[hstack]`, dùng ID chữ thường trong bảng định tuyến. Watcher dùng ID này để xếp lịch trước khi Claude bắt đầu. |
 | Nội dung yêu cầu | Có để Benny biết việc cần làm | Nêu mục tiêu, thao tác cần tái hiện, hành vi thực tế, hành vi mong đợi và phạm vi được phép thay đổi. Benny đọc thêm lịch sử ticket. |
-| `[silent]` | Tùy chọn | Tắt @mention khi hoàn thành lượt này. Với `[hstack]`, đặt sau app ID. Với `[continue]`, đặt sau lệnh. |
+| `[silent]` | Tùy chọn | Tắt @mention khi hoàn thành lượt này. Với `[hstack]`, đặt sau app ID. Với `[continue]` hoặc `[resume]`, đặt sau lệnh. |
 | `[status]` | Lệnh riêng | Đăng một Internal Note chỉ chứa lệnh này để xem trạng thái và công đoạn gần nhất. |
 | `[usage]` | Lệnh riêng | Đăng một Internal Note chỉ chứa lệnh này để xem thời gian và token của từng lượt Claude trên ticket. |
 | `[stop]` | Lệnh riêng | Dừng các lượt đang chạy hoặc xếp hàng của chính ticket này. |
+| `[pause]` | Lệnh riêng | Tạm dừng lượt đang chạy hoặc xếp hàng trên ticket này và giữ nguyên session + worktree để chạy tiếp bằng `[resume]`. |
 | `[continue]` | Lệnh riêng | Tạo lượt Claude mới để tiếp tục công việc từ lượt gần nhất chưa hoàn thành trên chính ticket này. |
+| `[resume]` | Lệnh riêng | Chạy tiếp đúng session và worktree của lượt đang tạm dừng gần nhất trên ticket này. |
 
 ```text
 [hstack] [cart-drawer] Kiểm tra lỗi thêm hàng vào giỏ. Tái hiện theo video trong ticket, sửa và xác minh lại cùng luồng. Chỉ dùng Internal Note.
@@ -70,6 +72,7 @@ Watcher thường quét cách nhau khoảng **60 giây**, cộng thời gian x�
 | **Bị chặn** | Benny cần điều kiện cụ thể để tiếp tục, ví dụ đúng link preview, quyền truy cập hoặc bằng chứng còn thiếu. |
 | **Gặp lỗi** | Lượt xử lý gặp lỗi hoặc runner đã thoát mà chưa ghi kết quả cuối. |
 | **Đã dừng** | Operator đã yêu cầu dừng. Runner đã thoát hoặc lượt bị dừng khi còn trong hàng đợi. |
+| **Đang tạm dừng** | Operator đã tạm dừng bằng `[pause]`. Session runner và worktree (kèm các thay đổi cục bộ) được giữ nguyên để chạy tiếp bằng `[resume]`. |
 | **Đã hoàn thành** | Benny đã ghi kết quả theo phạm vi yêu cầu. Đọc mục **Xác minh** để biết kết quả quan sát được trên bản nháp, staging hay storefront đang xuất bản. |
 
 Ví dụ, nếu #71563 đang xử lý và có hai lượt cùng hàng đợi phía sau, lượt sau cùng có thể hiện **“Đang xếp hàng. Thứ 2 trong hàng đợi. Đang chờ ticket #71563 xử lý xong.”** Khi lượt kế tiếp bắt đầu, note đổi thành **Thứ 1** và hiển thị ticket đang chạy mới.
@@ -80,7 +83,7 @@ Benny ghi rõ công đoạn và việc đang làm, ví dụ **“Đang xử lý.
 
 ## Nhận ping khi xong
 
-Benny mặc định lưu kết quả rồi dùng Help Scout Inbox API để ping người gửi yêu cầu khi lượt đạt **Đã hoàn thành**. Benny lấy `mention` handle của tài khoản và dùng `@handle` trong ghi chú nội bộ. Với `[continue]`, người nhận là người viết note tiếp tục. Các lượt **Bị chặn**, **Gặp lỗi** hoặc **Đã dừng** cập nhật note trạng thái. Nếu tra cứu handle hoặc gửi mention gặp lỗi, xem lý do trong note kết quả.
+Benny mặc định lưu kết quả rồi dùng Help Scout Inbox API để ping người gửi yêu cầu khi lượt đạt **Đã hoàn thành**. Benny lấy `mention` handle của tài khoản và dùng `@handle` trong ghi chú nội bộ. Với `[continue]` hoặc `[resume]`, người nhận là người viết note tiếp tục. Các lượt **Bị chặn**, **Gặp lỗi**, **Đã dừng** hoặc **Đang tạm dừng** cập nhật note trạng thái. Nếu tra cứu handle hoặc gửi mention gặp lỗi, xem lý do trong note kết quả.
 
 Để tắt ping cho một lượt, dùng `[silent]`. Ví dụ:
 
@@ -90,6 +93,10 @@ Benny mặc định lưu kết quả rồi dùng Help Scout Inbox API để ping
 
 ```text
 [continue] [silent]
+```
+
+```text
+[resume] [silent]
 ```
 
 ## Tra trạng thái và mức sử dụng
@@ -116,9 +123,9 @@ Benny mặc định lưu kết quả rồi dùng Help Scout Inbox API để ping
 
 Đây là số liệu minh họa. Thời gian đo từ lúc runner bắt đầu, gồm cả lúc Claude chờ công cụ. Thời gian xếp hàng không được cộng. Tổng token là tổng bốn cột token, gồm số liệu tác vụ con có trong log Claude. Lượt đang chạy có số tạm tính. Dấu **—** là thiếu dữ liệu, và hàng **Tổng** chỉ cộng phần đã ghi nhận.
 
-## Dừng và tiếp tục xử lý
+## Dừng, tạm dừng và tiếp tục xử lý
 
-Đăng một Internal Note riêng trong ticket cần điều khiển. Hai lệnh dùng cùng quyền operator như `[hstack]`.
+Đăng một Internal Note riêng trong ticket cần điều khiển. Các lệnh dùng cùng quyền operator như `[hstack]`.
 
 ```text
 [stop]
@@ -127,12 +134,24 @@ Benny mặc định lưu kết quả rồi dùng Help Scout Inbox API để ping
 Watcher yêu cầu dừng các lượt đã nhận trước lệnh trên đúng ticket đó, gồm lượt đang chạy và lượt còn chờ. Note lệnh xác nhận đã gửi yêu cầu dừng. Note của lượt bị dừng đổi thành **Đã dừng** khi runner đã thoát hoặc khi lượt chờ đã bị hủy. Sau đó, watcher tiếp tục các ticket đang chờ. Các thay đổi đã lưu trước khi dừng vẫn tồn tại.
 
 ```text
+[pause]
+```
+
+Watcher tạm dừng các lượt đang chạy hoặc đang chờ trên ticket đó nhưng **không** dọn worktree và sẽ lưu lại `sessionId` của runner trong receipt. Note của lượt chuyển sang **Đang tạm dừng**. Các thay đổi cục bộ chưa commit trong worktree được giữ nguyên để chạy tiếp.
+
+```text
 [continue]
 ```
 
-Watcher tạo một lượt mới từ lượt gần nhất chưa hoàn thành của ticket, chẳng hạn lượt **Bị chặn**, **Gặp lỗi** hoặc **Đã dừng**. Benny nhận yêu cầu gốc, app ID trong yêu cầu, lịch sử ticket và note tiến độ cũ để kiểm tra phần đã làm và tiếp tục phần còn lại. Lượt mới có note và số liệu sử dụng riêng. Nếu lượt gần nhất đã hoàn thành hoặc ticket đang có một lượt còn hiệu lực, watcher sẽ báo lý do và không tạo lượt mới.
+Watcher tạo một lượt **mới** từ lượt gần nhất chưa hoàn thành của ticket, chẳng hạn lượt **Bị chặn**, **Gặp lỗi** hoặc **Đã dừng**. Benny nhận yêu cầu gốc, app ID trong yêu cầu, lịch sử ticket và note tiến độ cũ để kiểm tra phần đã làm và tiếp tục phần còn lại. Lượt mới có note và số liệu sử dụng riêng. Nếu lượt gần nhất đã hoàn thành hoặc ticket đang có một lượt còn hiệu lực, watcher sẽ báo lý do và không tạo lượt mới.
 
-Ví dụ, khi một lượt bị chặn vì thiếu theme preview, hãy bổ sung link trong Internal Note thường rồi đăng một note riêng chứa `[continue]`.
+```text
+[resume]
+```
+
+Watcher tìm lượt **Đang tạm dừng** gần nhất của ticket và khởi chạy lại đúng session cũ (`--resume <sessionId>`) trên cùng worktree đó dưới một request key mới — agent tiếp tục ngay tại bước đang làm dở cùng các thay đổi chưa commit trong worktree, không phải làm lại từ đầu như `[continue]`.
+
+Ví dụ, khi một lượt bị chặn vì thiếu theme preview, hãy bổ sung link trong Internal Note thường rồi đăng một note riêng chứa `[continue]`. Khi muốn tạm nghỉ giữa chừng rồi làm tiếp đúng phiên đang chạy, dùng `[pause]` và sau đó gửi `[resume]`.
 
 ## Thư viện ví dụ
 

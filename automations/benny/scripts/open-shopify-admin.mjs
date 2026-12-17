@@ -20,14 +20,25 @@ export function normalizeShopSlug(input) {
   return trimmed;
 }
 
+export function parsePageLine(line) {
+  const match =
+    /^\s*(\d+):.*\((https?:\/\/[^\s)]+)\)(.*)$/.exec(line) ||
+    /^\s*(\d+):\s*(https?:\/\/\S+)(.*)$/.exec(line);
+  if (!match) return null;
+  return {
+    pageId: Number(match[1]),
+    url: match[2],
+    trailing: match[3] ?? '',
+  };
+}
+
 export function findExistingAdminPage(pagesText, slug) {
   if (typeof pagesText !== 'string' || !pagesText.trim()) return null;
   const targetPrefix = `https://admin.shopify.com/store/${slug}`;
   for (const line of pagesText.split(/\r?\n/)) {
-    const match = /^\s*(\d+):.*\((https?:\/\/[^\s)]+)\)/.exec(line);
-    if (!match) continue;
-    const pageId = Number(match[1]);
-    const url = match[2];
+    const parsedLine = parsePageLine(line);
+    if (!parsedLine) continue;
+    const { pageId, url } = parsedLine;
     if (url === targetPrefix || url.startsWith(`${targetPrefix}/`) || url.startsWith(`${targetPrefix}?`)) {
       return { pageId, url };
     }
@@ -44,27 +55,29 @@ export function parseSelectedPageId(pagesText) {
 
   let fallback = null;
   for (const line of lines) {
-    const match = /^\s*(\d+):.*\((https?:\/\/dev\.shopify\.com[^\s)]*)\)/.exec(line);
-    if (match) fallback = Number(match[1]);
+    const parsedLine = parsePageLine(line);
+    if (parsedLine && parsedLine.url.startsWith('https://dev.shopify.com')) {
+      fallback = parsedLine.pageId;
+    }
   }
   return fallback;
 }
 
-function findChallengePage(pagesText) {
+export function findChallengePage(pagesText) {
   if (typeof pagesText !== 'string' || !pagesText.trim()) return null;
   for (const line of pagesText.split(/\r?\n/)) {
-    const match = /^\s*(\d+):.*\((https?:\/\/[^\s)]+)\)/.exec(line);
-    if (!match) continue;
-    const pageId = Number(match[1]);
+    const parsedLine = parsePageLine(line);
+    if (!parsedLine) continue;
+    const { pageId, url } = parsedLine;
     let parsed;
     try {
-      parsed = new URL(match[2]);
+      parsed = new URL(url);
     } catch {
       continue;
     }
     if (!['https://accounts.shopify.com', 'https://admin.shopify.com'].includes(parsed.origin)) continue;
     if (/\/(challenges\/user_verification|challenge|two_factor|two-factor|authentication|verify)(?:\/|$)/i.test(parsed.pathname)) {
-      return { pageId, url: match[2] };
+      return { pageId, url };
     }
   }
   return null;

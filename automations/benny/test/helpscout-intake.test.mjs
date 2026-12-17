@@ -1,10 +1,21 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rename, truncate, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
-import { attachEvidence, bootstrap, createClient, createDispatcher, dispatchAndVerify, fetchAttachments, intake, resolveAppRoute, resume, sendCompletionMention, update, updateStage, verifyNote, watch } from '../scripts/helpscout-intake.mjs';
+import { attachEvidence, bootstrap, createClient, createDispatcher, dispatchAndVerify, fetchAttachments, intake, resolveAppRoute, resume, sendCompletionMention, skillReference, startWorktreePrecreate, update, updateStage, verifyNote, watch } from '../scripts/helpscout-intake.mjs';
+
+test('formats the intake skill reference for Claude Code and Command Code runners', () => {
+  assert.equal(skillReference({ HSTACK_BENNY_RUNNER: 'C:/Users/me/.local/bin/claude.exe' }, 'hstack-helpscout-intake'),
+    '/hstack:hstack-helpscout-intake');
+  assert.equal(skillReference({ HSTACK_BENNY_RUNNER: 'C:/Users/me/AppData/Roaming/npm/cmdc.cmd' }, 'hstack-helpscout-intake'),
+    'the hstack-helpscout-intake skill');
+  assert.equal(skillReference({ HSTACK_BENNY_RUNNER: '/usr/local/bin/cmdc' }, 'hstack-helpscout-intake'),
+    'the hstack-helpscout-intake skill');
+});
 
 test('acknowledges one authorized note, resumes its full history and updates only the receipt-owned note', async () => {
   const since = '2026-11-20T00:00:00Z';
@@ -905,4 +916,218 @@ test('bootstrap combines resume, route resolution, config, and non-throwing pref
   assert.equal(brokenResult.route.app, 'snap-cod');
   assert.equal(brokenResult.preflight.ok, false);
   assert.match(brokenResult.preflight.error, /ENOENT|missing\.md/);
+});
+
+test('skips merged conversation notes already handled and includes merged runs in [usage]', async () => {
+  const stateDir = await mkdtemp(join(tmpdir(), 'hstack-helpscout-test-'));
+  const transcriptDir = await mkdtemp(join(tmpdir(), 'hstack-helpscout-transcripts-'));
+  const logDir = join(stateDir, 'runner-logs');
+  await mkdir(logDir, { recursive: true });
+  const since = '2026-11-20T00:00:00Z';
+  const config = { mailbox: 4, stateDir, transcriptDir, since, operatorIds: [5], ticketNumber: '200' };
+  const record = { id: 20, number: 200, mailboxId: 4 };
+  const history = [
+    { id: 15, type: 'note', body: '<p>[hstack] [snap-b2b] old request</p>', createdBy: { type: 'user', id: 5 }, createdAt: since },
+    { id: 81, type: 'note', body: 'Hstack · 10-15 · Đã hoàn thành. Đã sửa xong.' },
+    { id: 31, type: 'note', body: '[usage]', createdBy: { type: 'user', id: 5 }, createdAt: since }
+  ];
+  await writeFile(join(stateDir, '10-15.json'), JSON.stringify({ conversation: '10', mailbox: '4', ownNote: '81' }));
+  await writeFile(join(logDir, '10-15.log'), '[2026-11-20T00:00:00Z] Runner started\n[2026-11-20T00:02:00Z] Runner ended\n');
+  await writeFile(join(transcriptDir, '10-15.jsonl'), [
+    { type: 'user', message: { content: 'Run for acknowledged request 10-15' } },
+    { type: 'assistant', timestamp: since, message: { id: 'm1', usage: { input_tokens: 100, output_tokens: 20 } } }
+  ].map(row => JSON.stringify(row)).join('\n'));
+  const posted = [];
+  const api = createClient({ HELPSCOUT_ACCESS_TOKEN: 'fixture-token' }, async (url, { method, body }) => {
+    if (url.pathname === '/v2/conversations') return Response.json({ _embedded: { conversations: [record] } });
+    if (url.pathname.endsWith('/threads')) return Response.json({ _embedded: { threads: history } });
+    if (method === 'POST') {
+      posted.push(JSON.parse(body).text);
+      return new Response(null, { status: 201, headers: { 'Resource-ID': String(90 + posted.length) } });
+    }
+    return Response.json(record);
+  });
+  assert.equal(await intake(api, config), null);
+  assert.equal(posted.length, 1);
+  assert.match(posted[0], /10-15.*Đã hoàn thành.*2 phút 0 giây.*120/);
+});
+
+test('counts Command Code JSONL transcripts in [usage] and [status] with Thời gian heading', async () => {
+  const stateDir = await mkdtemp(join(tmpdir(), 'hstack-helpscout-test-'));
+  const transcriptDir = await mkdtemp(join(tmpdir(), 'hstack-helpscout-cmdc-'));
+  const since = '2026-11-20T00:00:00Z';
+  const config = { mailbox: 4, stateDir, transcriptDir, since, operatorIds: [5], ticketNumber: '300' };
+  const record = { id: 30, number: 300, mailboxId: 4 };
+  const history = [
+    { id: 81, type: 'note', body: 'Hstack · 30-22 · Đang xử lý. Đang kiểm tra.' },
+    { id: 31, type: 'note', body: '[status]', createdBy: { type: 'user', id: 5 }, createdAt: since },
+    { id: 32, type: 'note', body: '[usage]', createdBy: { type: 'user', id: 5 }, createdAt: since }
+  ];
+  await writeFile(join(stateDir, '30-22.json'), JSON.stringify({ conversation: '30', mailbox: '4', ownNote: '81' }));
+  await writeFile(join(transcriptDir, 'session.jsonl'), [
+    { type: 'session', version: 3, id: 's1', timestamp: since },
+    { type: 'message', id: 'u1', timestamp: since, message: { role: 'user', content: [{ type: 'text', text: 'Run hstack-helpscout-intake for acknowledged request 30-22.' }] } },
+    {
+      type: 'message', id: 'a1', timestamp: since,
+      message: { role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'edit_file', input: { path: 'D:/Agapi/app.ts' } }], meta: { messageId: 'cmdc-msg-1' } },
+      usage: { inputTokens: 1000, outputTokens: 50, cacheReadTokens: 200, cacheWriteTokens: 100 }
+    }
+  ].map(row => JSON.stringify(row)).join('\n'));
+  const posted = [];
+  const api = createClient({ HELPSCOUT_ACCESS_TOKEN: 'fixture-token' }, async (url, { method, body }) => {
+    if (url.pathname === '/v2/conversations') return Response.json({ _embedded: { conversations: [record] } });
+    if (url.pathname.endsWith('/threads')) return Response.json({ _embedded: { threads: history } });
+    if (method === 'POST') {
+      posted.push(JSON.parse(body).text);
+      return new Response(null, { status: 201, headers: { 'Resource-ID': String(90 + posted.length) } });
+    }
+    return Response.json(record);
+  });
+  assert.equal(await intake(api, config, () => new Set(['30-22'])), null);
+  assert.equal(posted.length, 2);
+  assert.match(posted[0], /30-22 · Đang xử lý.*Sửa mã nguồn trong app\.ts/);
+  assert.match(posted[1], /<th>Thời gian<\/th>/);
+  assert.doesNotMatch(posted[1], /Thời gian Claude|Thống kê Claude/);
+  assert.match(posted[1], /1\.350/);
+});
+
+test('startWorktreePrecreate prepares worktree in background and logs output', async () => {
+  const workspace = await mkdtemp(join(tmpdir(), 'hstack-hs-precreate-'));
+  const repoDir = join(workspace, 'demo-app');
+  const logDir = join(workspace, 'logs');
+  await mkdir(repoDir, { recursive: true });
+  await mkdir(join(workspace, 'docs'), { recursive: true });
+  await writeFile(join(repoDir, 'README.md'), 'demo\n');
+  await writeFile(join(workspace, 'docs', 'map.md'), '# map\n');
+
+  const gitEnv = {
+    ...process.env,
+    GIT_CONFIG_GLOBAL: process.platform === 'win32' ? 'NUL' : '/dev/null',
+    GIT_AUTHOR_NAME: 'Test User',
+    GIT_AUTHOR_EMAIL: 'test@example.com',
+    GIT_COMMITTER_NAME: 'Test User',
+    GIT_COMMITTER_EMAIL: 'test@example.com'
+  };
+  const prevGlobal = process.env.GIT_CONFIG_GLOBAL;
+  process.env.GIT_CONFIG_GLOBAL = gitEnv.GIT_CONFIG_GLOBAL;
+  try {
+    execFileSync('git', ['-C', workspace, 'init', '-b', 'main', 'demo-app'], { env: gitEnv, windowsHide: true });
+    execFileSync('git', ['-C', repoDir, 'add', '.'], { env: gitEnv, windowsHide: true });
+    execFileSync('git', ['-C', repoDir, 'commit', '-m', 'init'], { env: gitEnv, windowsHide: true });
+
+    const configPath = join(workspace, 'demo-app.json');
+    await writeFile(configPath, JSON.stringify({
+      repository: { github: 'owner/demo-app', baseBranch: 'main', localPath: 'demo-app' },
+      worktree: {
+        root: '.benny-worktrees',
+        packageManager: 'npm',
+        installCommand: 'node -e "require(\'fs\').mkdirSync(\'node_modules\', { recursive: true })"'
+      },
+      helpScout: { origin: 'https://secure.helpscout.net', mailbox: 'Team' },
+      staging: {
+        origin: 'https://staging.example.com',
+        marker: { selector: '[data-env]', attribute: 'data-env', value: 'staging' },
+        featureMap: 'docs/map.md'
+      }
+    }));
+
+    const precreate = startWorktreePrecreate(configPath, '10-55', { workspace, logDir });
+    const res = await precreate.done;
+    assert.equal(res.ok, true);
+    assert.equal(existsSync(join(workspace, '.benny-worktrees', 'demo-app-10-55', 'node_modules')), true);
+    const logText = await readFile(join(logDir, 'worktree-precreate.log'), 'utf8');
+    assert.match(logText, /demo-app-10-55/);
+  } finally {
+    if (prevGlobal === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+    else process.env.GIT_CONFIG_GLOBAL = prevGlobal;
+  }
+});
+
+test('pause aborts with pause reason, persists sessionId, and resume passes --resume and worktreeKey', async () => {
+  const stateDir = await mkdtemp(join(tmpdir(), 'hstack-hs-pause-state-'));
+  const transcriptDir = await mkdtemp(join(tmpdir(), 'hstack-hs-pause-tr-'));
+  const workspace = await mkdtemp(join(tmpdir(), 'hstack-hs-pause-ws-'));
+  const since = '2026-11-20T00:00:00Z';
+  const config = { mailbox: 4, stateDir, transcriptDir, since, operatorIds: [5], ticketNumber: '100' };
+  const record = { id: 10, number: 100, mailboxId: 4, subject: 'Bug' };
+  const history = [
+    { id: 22, type: 'note', body: '[hstack] fix bug', createdBy: { type: 'user', id: 5, first: 'Op', last: 'One' }, createdAt: since }
+  ];
+  let nextId = 80;
+  const api = createClient({ HELPSCOUT_ACCESS_TOKEN: 'fixture-token' }, async (url, { method, body }) => {
+    if (url.pathname === '/v2/conversations') return Response.json({ _embedded: { conversations: [record] } });
+    if (url.pathname.endsWith('/threads')) return Response.json({ _embedded: { threads: history } });
+    if (method === 'POST') {
+      const idNum = ++nextId;
+      history.push({ id: idNum, type: 'note', body: JSON.parse(body).text, createdAt: new Date().toISOString() });
+      return new Response(null, { status: 201, headers: { 'Resource-ID': String(idNum) } });
+    }
+    if (method === 'PATCH') {
+      const idNum = Number(url.pathname.split('/').pop());
+      const note = history.find(h => h.id === idNum);
+      if (note) note.body = JSON.parse(body).value;
+      return new Response(null, { status: 204 });
+    }
+    return Response.json(record);
+  });
+
+  await writeFile(join(transcriptDir, 'sess-abc.jsonl'), [
+    JSON.stringify({ type: 'session', version: 3, id: 'sess-abc-1234', timestamp: since }),
+    JSON.stringify({ type: 'message', id: 'u1', timestamp: since, message: { role: 'user', content: [{ type: 'text', text: 'Run hstack-helpscout-intake for acknowledged request 10-22.' }] } })
+  ].join('\n'));
+
+  const controller = new AbortController();
+  let claimCount = 0;
+  let resumedClaim = null;
+  let pausedStatus = null;
+
+  await watch(api, config, {
+    signal: controller.signal,
+    intervalMs: 20,
+    onClaim: async (claim, runnerSignal) => {
+      claimCount++;
+      if (claimCount === 1) {
+        const res = await dispatchAndVerify(api, config, claim, async (_c, sig) => {
+          history.push({ id: 30, type: 'note', body: '[pause]', createdBy: { type: 'user', id: 5 }, createdAt: new Date().toISOString() });
+          await new Promise(resolve => sig.addEventListener('abort', resolve, { once: true }));
+        }, runnerSignal);
+        pausedStatus = res.status;
+        history.push({ id: 40, type: 'note', body: '[resume]', createdBy: { type: 'user', id: 5 }, createdAt: new Date().toISOString() });
+      } else {
+        resumedClaim = claim;
+        controller.abort();
+      }
+    }
+  });
+
+  assert.equal(pausedStatus, 'paused');
+  const receipt22 = JSON.parse(await readFile(join(stateDir, '10-22.json'), 'utf8'));
+  assert.equal(receipt22.paused, true);
+  assert.equal(receipt22.sessionId, 'sess-abc-1234');
+  assert.ok(history.some(h => /Hstack · 10-22 · Đang tạm dừng\./.test(h.body)));
+
+  assert.ok(resumedClaim);
+  assert.equal(resumedClaim.previousKey, '10-22');
+  assert.equal(resumedClaim.worktreeKey, '10-22');
+  assert.equal(resumedClaim.resumeSessionId, 'sess-abc-1234');
+
+  const runnerArgsFile = join(workspace, 'runner-args.json');
+  const mockRunner = join(workspace, 'mock-runner.mjs');
+  const appConfig = join(workspace, 'app.json');
+  await writeFile(appConfig, '{}');
+  await writeFile(mockRunner, `import fs from 'node:fs'; fs.writeFileSync(${JSON.stringify(runnerArgsFile)}, JSON.stringify({ argv: process.argv.slice(2), worktreeKey: process.env.HSTACK_BENNY_WORKTREE_KEY }));`);
+
+  const dispatch = createDispatcher({
+    HSTACK_BENNY_RUNNER: process.execPath,
+    HSTACK_BENNY_RUNNER_ARGS: JSON.stringify([mockRunner]),
+    HSTACK_BENNY_WORKSPACE: workspace,
+    HSTACK_BENNY_CONFIGURATION: appConfig,
+    HSTACK_BENNY_SPAWN_STAGGER_MS: '0',
+    HSTACK_HELPSCOUT_STATE_DIR: stateDir,
+  });
+  await dispatch(resumedClaim, new AbortController().signal);
+  const captured = JSON.parse(await readFile(runnerArgsFile, 'utf8'));
+  assert.ok(captured.argv.includes('--resume'));
+  assert.equal(captured.argv[captured.argv.indexOf('--resume') + 1], 'sess-abc-1234');
+  assert.equal(captured.worktreeKey, '10-22');
 });

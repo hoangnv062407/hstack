@@ -16,7 +16,7 @@ Chuẩn bị sẵn các công cụ sau trước khi build và cài đặt:
 | Python 3 + Pillow | `pip install pillow` | Script `annotate-evidence.py` cắt và gắn chú thích lên ảnh chụp. |
 | `ffmpeg` | Có trong `PATH` | Cắt và nén video bằng chứng MP4 xuống dưới 10 MB. |
 | Google Chrome (Windows) | Giao diện **tiếng Anh**, có profile đã đăng nhập sẵn Help Scout, Shopify Partner/Dev Dashboard, staging store và tài khoản Shop test | Chrome DevTools MCP và helper tự nhấn hộp thoại `Allow remote debugging?`. |
-| Harness / Runner CLI | Claude Code (`claude.exe`), Codex CLI, Cursor hoặc Antigravity đã đăng nhập | Thực thi skill và chạy agent Benny nền. |
+| Harness / Runner CLI | Claude Code (`claude.exe`), Codex CLI, Cursor, Antigravity hoặc Command Code (`cmdc`) đã đăng nhập | Thực thi skill và chạy agent Benny nền. |
 
 Kiểm tra nhanh phiên bản Node.js bằng `node -v`. Nếu thấp hơn 22, cài bản mới trước khi chạy bước tiếp theo.
 
@@ -44,6 +44,7 @@ Script `setup.mjs` thực hiện lần lượt:
    - **Cursor**: đồng bộ vào `~/.cursor/plugins/local/hstack/`.
    - **Codex CLI**: đồng bộ skill/agent `hstack-*` vào `~/.agents/` và `~/.codex/agents/`.
    - **Antigravity**: đồng bộ vào `~/.gemini/config/`.
+   - **Command Code**: đồng bộ skill và agent `hstack-*` vào `~/.commandcode/skills/` và `~/.commandcode/agents/`, tài liệu vào `~/.commandcode/hstack/`.
 
 Các cờ hữu ích:
 
@@ -82,6 +83,7 @@ Tên skill trong mã nguồn và tài liệu luôn có dạng `hstack-<tên>`. C
 | Cursor | `/hstack-<tên-skill>` | `/hstack-help` | `/hstack-setup` |
 | Codex CLI | `$hstack-<tên-skill>` | `$hstack-help` | `$hstack-setup` |
 | Antigravity | `/hstack-<tên-skill>` | `/hstack-help` | `/hstack-setup` |
+| Command Code | `/hstack-<tên-skill>` | `/hstack-help` | `/hstack-setup` |
 
 Generator tự viết đúng cú pháp này vào mọi `SKILL.md`, agent và tài liệu Benny của gói. Khi thêm tài liệu mới, viết tên skill dạng `hstack-<tên>` trong câu và tra bảng trên khi cần lệnh gọi cụ thể, để không lặp lại tình trạng `/hstack-mode` bị dùng sai harness.
 
@@ -95,6 +97,7 @@ Dùng phần này khi `setup.mjs` không nhận ra harness hoặc khi cần cài
 | Claude Code | Từ mã nguồn hstack, chạy `claude --plugin-dir ./dist/claude-code` để thử; hoặc thêm marketplace local rồi cài như bên dưới. | `/hstack:hstack-help` |
 | Codex CLI | Từ `dist/codex/`, chép `.agents/skills/hstack-*`, `.agents/hstack/` và `.codex/agents/hstack-*.toml` vào đúng vị trí trong workspace đích. Gộp phần hướng dẫn từ `AGENTS.md` của gói vào file hiện có. | `$hstack-help` hoặc chọn trong `/skills` |
 | Antigravity | Từ `dist/antigravity/`, chép `.agents/skills/hstack-*`, `.agents/hstack/` và `.agents/agents/hstack-*.md` vào đúng vị trí trong workspace đích. Gộp hướng dẫn từ `.agents/AGENTS.md` của gói vào file đích. | `/hstack-help` |
+| Command Code | Từ `dist/command-code/`, chép `.commandcode/skills/hstack-*`, `.commandcode/hstack/` và `.commandcode/agents/hstack-*.md` vào workspace đích, hoặc chép vào `~/.commandcode/` để dùng cho mọi project. Gộp `.commandcode/AGENTS.md` khi cài trong workspace. | `/hstack-help` |
 
 Với Claude Code, nếu chọn cài qua marketplace local, chạy hai lệnh sau từ thư mục mã nguồn `hstack`:
 

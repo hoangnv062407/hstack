@@ -69,6 +69,11 @@ const harnesses = [
     present: isDirectory(join(homedir(), ".gemini", "config")) || hasCommand("agy"),
     help: "/hstack-help",
   },
+  {
+    label: "Command Code",
+    present: isDirectory(join(homedir(), ".commandcode")) || hasCommand(process.platform === "win32" ? "cmdc" : "cmd"),
+    help: "/hstack-help",
+  },
 ];
 const detected = harnesses.filter(harness => harness.present);
 
@@ -98,7 +103,7 @@ if (flags.check) {
 } else {
   console.log(detected.length
     ? "Detected harnesses: " + detected.map(harness => harness.label).join(", ") + "."
-    : "No harness detected. Install one of Claude Code, Cursor, Codex CLI, or Antigravity, then rerun this command.");
+    : "No harness detected. Install one of Claude Code, Cursor, Codex CLI, Antigravity, or Command Code, then rerun this command.");
 }
 
 console.log("\nInvocation cheat sheet (the generator writes the matching form into every bundled skill):");
@@ -107,6 +112,7 @@ for (const [harness, form] of [
   ["Cursor", "/hstack-<skill>   e.g. /hstack-help"],
   ["Codex CLI", "$hstack-<skill>   e.g. $hstack-help"],
   ["Antigravity", "/hstack-<skill>   e.g. /hstack-help"],
+  ["Command Code", "/hstack-<skill>   e.g. /hstack-help"],
 ]) console.log("  " + harness.padEnd(12) + form);
 
 if (!flags.check && detected.length) {

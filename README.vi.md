@@ -21,6 +21,7 @@ Script setup kiểm tra Node.js, tạo `.env` từ `.env.example` nếu chưa c�
 - **Cursor** — đồng bộ vào `~/.cursor/plugins/local/hstack/`.
 - **Codex CLI** — đồng bộ skill và agent `hstack-*` vào `~/.agents/` và `~/.codex/agents/`.
 - **Antigravity** — đồng bộ vào `~/.gemini/config/`.
+- **Command Code** — đồng bộ skill và agent `hstack-*` vào `~/.commandcode/skills/` và `~/.commandcode/agents/`, tài liệu vào `~/.commandcode/hstack/`.
 
 Tùy chọn: `--check` chỉ kiểm tra `dist/` mà không build hay cài, `--skip-build` chỉ in tóm tắt, `--no-env` bỏ qua bước tạo `.env`, `--help` in hướng dẫn.
 
@@ -32,6 +33,7 @@ Mở phiên mới và gọi skill theo cú pháp của harness. Generator ghi đ
 | Cursor | `/hstack-<skill>` — ví dụ `/hstack-help`, `/hstack-setup` |
 | Codex CLI | `$hstack-<skill>` — ví dụ `$hstack-help`, `$hstack-setup` |
 | Antigravity | `/hstack-<skill>` — ví dụ `/hstack-help`, `/hstack-setup` |
+| Command Code | `/hstack-<skill>` — ví dụ `/hstack-help`, `/hstack-setup` |
 
 ## Build
 
@@ -55,6 +57,7 @@ Lệnh build thường (`node scripts/build-harnesses.mjs` hoặc `npm run build
 | Claude Code | `node scripts/setup.mjs` đăng ký marketplace local và cài `hstack@hstack-local`; muốn thử một lần thì dùng `claude --plugin-dir ./dist/claude-code`. | `/hstack:hstack-triage-issue-reports` |
 | Codex CLI | `node scripts/setup.mjs` đồng bộ skill và agent `hstack-*` vào `~/.agents/` và `~/.codex/agents/`. Muốn cài trong workspace thì chép từ `dist/codex/` và gộp `AGENTS.md`. | `$hstack-triage-issue-reports` |
 | Antigravity | `node scripts/setup.mjs` đồng bộ vào `~/.gemini/config/`. Muốn cài trong workspace thì chép từ `dist/antigravity/` và gộp `.agents/AGENTS.md`. | `/hstack-triage-issue-reports` |
+| Command Code | `node scripts/setup.mjs` đồng bộ skill và agent `hstack-*` vào `~/.commandcode/skills/` và `~/.commandcode/agents/`, tài liệu vào `~/.commandcode/hstack/`. Muốn cài trong workspace thì chép từ `dist/command-code/.commandcode/` và gộp `.commandcode/AGENTS.md`. | `/hstack-triage-issue-reports` |
 
 Nếu một checkout dùng chung Codex và Antigravity, cài cây skill và tài liệu chung một lần, giữ cả hai thư mục agent, rồi làm theo adapter của harness đang dùng.
 

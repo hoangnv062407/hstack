@@ -21,11 +21,13 @@ The account writing the note must have its **Help Scout User ID** in `HSTACK_HEL
 | `[hstack]` | Yes | Put it at the start of the Internal Note. The syntax accepts upper or lower case. |
 | `[app-id]` | Recommended when the app is known | Put it immediately after `[hstack]` and use the lowercase ID from the routing table. The watcher uses this ID to schedule the run before Claude starts. |
 | Request body | Yes, so Benny knows what to do | State the goal, the action to reproduce, the actual behavior, the expected behavior, and the scope of allowed changes. Benny also reads the ticket history. |
-| `[silent]` | Optional | Disables the @mention when this run completes. With `[hstack]`, put it after the app ID. With `[continue]`, put it after the command. |
+| `[silent]` | Optional | Disables the @mention when this run completes. With `[hstack]`, put it after the app ID. With `[continue]` or `[resume]`, put it after the command. |
 | `[status]` | Standalone command | Post an Internal Note containing only this command to see the latest state and phase. |
 | `[usage]` | Standalone command | Post an Internal Note containing only this command to see the time and tokens of each Claude run on the ticket. |
 | `[stop]` | Standalone command | Stop this ticket's running or queued runs. |
+| `[pause]` | Standalone command | Pause this ticket's running or queued runs while preserving the runner session and worktree for `[resume]`. |
 | `[continue]` | Standalone command | Create a new Claude run that resumes the most recent unfinished run on this ticket. |
+| `[resume]` | Standalone command | Resume the exact runner session and worktree of the most recent paused run on this ticket. |
 
 ```text
 [hstack] [cart-drawer] Investigate the add-to-cart error. Reproduce it using the video in the ticket, fix it, and verify the same flow. Use Internal Notes only.
@@ -70,6 +72,7 @@ The watcher usually scans about every **60 seconds**, plus the time needed to pr
 | **Blocked** | Benny needs a concrete condition to continue, such as the correct preview link, access, or missing evidence. |
 | **Failed** | The run hit an error, or the runner exited without recording a final result. |
 | **Stopped** | The operator requested a stop. The runner exited, or the run was stopped while still queued. |
+| **Paused** | The operator paused the run with `[pause]`. The runner session and worktree (including uncommitted edits) are preserved so `[resume]` can continue in place. |
 | **Completed** | Benny recorded a result within the requested scope. Read the **Verification** section to see what was observed on the draft, staging, or live storefront. |
 
 For example, if #71563 is running and two runs are queued behind it, the last one may show **"Queued. Position 2 in the queue. Waiting for ticket #71563 to finish."** When the next run starts, the note changes to **Position 1** and shows the new running ticket.
@@ -80,7 +83,7 @@ Benny records the phase and current work, for example **"Running. Reproduce · T
 
 ## Getting pinged when done
 
-Benny saves the result by default, then uses the Help Scout Inbox API to ping the request author when the run reaches **Completed**. Benny looks up the account's `mention` handle and uses `@handle` in an internal note. With `[continue]`, the recipient is the author of the continuation note. **Blocked**, **Failed**, or **Stopped** runs update the state note. If handle lookup or mention delivery fails, the reason appears in the result note.
+Benny saves the result by default, then uses the Help Scout Inbox API to ping the request author when the run reaches **Completed**. Benny looks up the account's `mention` handle and uses `@handle` in an internal note. With `[continue]` or `[resume]`, the recipient is the author of the continuation note. **Blocked**, **Failed**, **Stopped**, or **Paused** runs update the state note. If handle lookup or mention delivery fails, the reason appears in the result note.
 
 To disable the ping for one run, use `[silent]`. Example:
 
@@ -90,6 +93,10 @@ To disable the ping for one run, use `[silent]`. Example:
 
 ```text
 [continue] [silent]
+```
+
+```text
+[resume] [silent]
 ```
 
 ## Checking status and usage
@@ -116,9 +123,9 @@ Post a new Internal Note containing only one of the two commands below. The watc
 
 These numbers are illustrative. Time is measured from the runner start and includes time Claude spends waiting for tools. Queue time is not included. Total tokens sum the four token columns, including subagent usage present in the Claude log. A running run has a provisional count. A dash (**—**) means missing data, and the **Total** row sums only what was recorded.
 
-## Stopping and continuing a run
+## Stopping, pausing, and continuing a run
 
-Post a separate Internal Note in the ticket you need to control. Both commands use the same operator permission as `[hstack]`.
+Post a separate Internal Note in the ticket you need to control. These commands use the same operator permission as `[hstack]`.
 
 ```text
 [stop]
@@ -127,12 +134,24 @@ Post a separate Internal Note in the ticket you need to control. Both commands u
 The watcher requests a stop for runs accepted before the command on that exact ticket, including the running run and queued runs. The command note confirms that the stop request was sent. A stopped run's note changes to **Stopped** once the runner exits or the queued run is canceled. The watcher then continues other queued tickets. Changes saved before the stop remain.
 
 ```text
+[pause]
+```
+
+The watcher pauses running or queued runs on that ticket without cleaning up the worktree, and saves the runner `sessionId` in the run receipt. The run's note changes to **Paused**, and any uncommitted local edits in the worktree are preserved for resumption.
+
+```text
 [continue]
 ```
 
-The watcher creates a new run from the ticket's most recent unfinished run, such as a **Blocked**, **Failed**, or **Stopped** run. Benny receives the original request, the app ID in the request, the ticket history, and the old progress note to check what was done and continue the rest. The new run has its own note and usage numbers. If the most recent run is completed or the ticket already has an active run, the watcher explains why and does not create a new run.
+The watcher creates a **new** run from the ticket's most recent unfinished run, such as a **Blocked**, **Failed**, or **Stopped** run. Benny receives the original request, the app ID in the request, the ticket history, and the old progress note to check what was done and continue the rest. The new run has its own note and usage numbers. If the most recent run is completed or the ticket already has an active run, the watcher explains why and does not create a new run.
 
-For example, when a run was blocked for a missing theme preview, add the link in a normal Internal Note, then post a separate note containing `[continue]`.
+```text
+[resume]
+```
+
+The watcher finds the ticket's most recent **Paused** run and restarts that exact prior session (`--resume <sessionId>`) on the same worktree under a new request key, so the agent continues from where it stopped with all existing worktree edits intact rather than starting fresh like `[continue]`.
+
+For example, when a run was blocked for a missing theme preview, add the link in a normal Internal Note, then post a separate note containing `[continue]`. When you want to pause mid-run and later continue the exact same session, use `[pause]` and then `[resume]`.
 
 ## Example library
 

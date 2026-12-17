@@ -1,11 +1,12 @@
-import { spawn } from 'node:child_process';
-import { unwatchFile, watchFile } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { closeSync, mkdirSync, openSync, unwatchFile, watchFile } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { appendFile, mkdir, open, readdir, readFile, realpath, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { basename, extname, isAbsolute, join, relative } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { cleanupUnusedWorktree } from './benny-worktree.mjs';
 import { renderTicketQuery } from './ticket-queries.mjs';
-import { recordStage, stageLabels } from './token-usage.mjs';
+import { findSessionForKey, recordStage, stageLabels } from './token-usage.mjs';
 import { validateConfig } from './preflight.mjs';
 
 const base = new URL('https://api.helpscout.net/v2/');
@@ -38,6 +39,7 @@ function parseRequestTags(body) {
 const progressLabels = new Map([
   ['queued', 'Đang xếp hàng'],
   ['stopped', 'Đã dừng'],
+  ['paused', 'Đang tạm dừng'],
   ['running', 'Đang xử lý'], ['blocked', 'Bị chặn'], ['failed', 'Gặp lỗi'], ['done', 'Đã hoàn thành']
 ]);
 const finalizingLabel = 'Đang hoàn tất (chờ đính kèm bằng chứng)';
@@ -245,6 +247,12 @@ async function* scan(api, {
     if (signal?.aborted) return;
     trace?.(`reading ticket #${entry.number}`);
     const history = await threads(api, conversation);
+    const mergedHandledSources = new Set();
+    for (const thread of history) {
+      if (thread.type !== 'note' || typeof thread.body !== 'string') continue;
+      const match = /^Hstack \u00b7 ([1-9]\d*)-([1-9]\d*) \u00b7 /.exec(thread.body.replace(/^<p>/i, ''));
+      if (match && match[1] !== conversation) mergedHandledSources.add(match[2]);
+    }
     trace?.(`ticket #${entry.number}: ${history.length} threads, latest IDs ${history.map(thread => String(thread.id))
       .filter(value => /^[1-9]\d*$/.test(value)).sort((a, b) => Number(b) - Number(a)).slice(0, 5).join(', ')}`);
     for (const note of [...history].sort((a, b) => Number(a.id) - Number(b.id))) {
@@ -252,14 +260,15 @@ async function* scan(api, {
       if (note.type !== 'note' || note.createdBy?.type !== 'user' ||
           !operators.has(String(note.createdBy.id)) ||
           !(Date.parse(note.createdAt) >= eligibleSince)) continue;
-      const command = /^\[(status|usage|stop|continue)\]$/i.exec(noteText(note))?.[1].toLowerCase() ??
-        (/^\[continue\]\s+\[silent\]$/i.test(noteText(note)) ? 'continue' : undefined);
-      if (commandsOnly && !['status', 'usage', 'stop'].includes(command)) continue;
-      if (['stop', 'continue'].includes(command) && !controls) continue;
-      if (!commandsOnly && ['status', 'usage', 'stop'].includes(command) && controls?.hasExternalJob?.(conversation)) continue;
+      const command = /^\[(status|usage|stop|pause|continue|resume)\]$/i.exec(noteText(note))?.[1].toLowerCase() ??
+        (/^\[(continue|resume)\]\s+\[silent\]$/i.exec(noteText(note))?.[1].toLowerCase());
+      if (commandsOnly && !['status', 'usage', 'stop', 'pause'].includes(command)) continue;
+      if (['stop', 'pause', 'continue', 'resume'].includes(command) && !controls) continue;
+      if (!commandsOnly && ['status', 'usage', 'stop', 'pause'].includes(command) && controls?.hasExternalJob?.(conversation)) continue;
       let queryCommand = command;
       if (!queryCommand && !trigger.test(note.body ?? '')) continue;
       const source = id(note.id);
+      if (!queryCommand && mergedHandledSources.has(source)) continue;
       const key = `${conversation}-${source}`;
       trace?.(`checking ${command ?? 'hstack'} request ${key}`);
       const intent = join(stateDir, key + '.intent');
@@ -286,6 +295,10 @@ async function* scan(api, {
           const count = controls.stop(conversation, source);
           body = count ? `Đã yêu cầu dừng ${count} lượt trên ticket này. Hàng đợi sẽ tiếp tục khi runner thoát.`
             : 'Ticket này không có lượt đang chạy hoặc đang xếp hàng trong watcher.';
+        } else if (command === 'pause') {
+          const count = controls.pause(conversation, source);
+          body = count ? `Đã yêu cầu tạm dừng ${count} lượt trên ticket này. Worktree và phiên làm việc sẽ được giữ lại để dùng [resume].`
+            : 'Ticket này không có lượt đang chạy hoặc đang xếp hàng trong watcher.';
         } else if (command === 'continue') {
           if (controls.hasJobs(conversation)) {
             body = 'Ticket này còn lượt đang xử lý hoặc xếp hàng. Chờ lượt đó kết thúc trước khi tiếp tục.';
@@ -296,6 +309,17 @@ async function* scan(api, {
               mode = continuation.mode;
               body = `Đã tiếp nhận yêu cầu tiếp tục từ lượt ${continuation.key}.`;
             } else body = 'Không tìm thấy lượt gần nhất có thể tiếp tục. Gửi [hstack] để tạo yêu cầu mới.';
+          }
+        } else if (command === 'resume') {
+          if (controls.hasJobs(conversation)) {
+            body = 'Ticket này còn lượt đang xử lý hoặc xếp hàng. Chờ lượt đó kết thúc trước khi tiếp tục.';
+          } else {
+            continuation = await priorPausedRun(stateDir, mailbox, conversation, source, await threads(api, conversation), transcriptDir);
+            if (continuation) {
+              queryCommand = undefined;
+              mode = continuation.mode;
+              body = `Đã tiếp nhận yêu cầu chạy tiếp [resume] từ lượt ${continuation.key}${continuation.sessionId ? ` (session ${continuation.sessionId.slice(0, 8)})` : ''}.`;
+            } else body = 'Không tìm thấy lượt đang tạm dừng nào để tiếp tục. Dùng [continue] hoặc [hstack].';
           }
         } else if (queryCommand) {
           body = await renderTicketQuery(queryCommand, {
@@ -325,12 +349,22 @@ async function* scan(api, {
       await writeFile(receipt, JSON.stringify({
         conversation, mailbox, ownNote, ticketNumber: record.number, ...(queryCommand ? { kind: queryCommand } : {}),
         ...(mode ? { mode } : {}),
-        ...(continuation ? { previousKey: continuation.key, originalSource: continuation.originalSource } : {})
+        ...(continuation ? {
+          previousKey: continuation.key,
+          originalSource: continuation.originalSource,
+          ...(continuation.worktreeKey ? { worktreeKey: continuation.worktreeKey } : {}),
+          ...(continuation.sessionId ? { resumeSessionId: continuation.sessionId } : {}),
+          ...(continuation.transcriptPath ? { resumeTranscriptPath: continuation.transcriptPath } : {}),
+        } : {})
       }), { flag: 'wx' });
       if (queryCommand) continue;
       await recordEvent(stateDir, key, 'accepted');
       const claim = continuation ? {
-        ...handoff(key, record, continuation.original, history, note), previousKey: continuation.key
+        ...handoff(key, record, continuation.original, history, note),
+        previousKey: continuation.key,
+        ...(continuation.worktreeKey ? { worktreeKey: continuation.worktreeKey } : {}),
+        ...(continuation.sessionId ? { resumeSessionId: continuation.sessionId } : {}),
+        ...(continuation.transcriptPath ? { resumeTranscriptPath: continuation.transcriptPath } : {}),
       } : handoff(key, record, note, history);
       if (mode) claim.mode = mode;
       yield claim;
@@ -356,6 +390,42 @@ async function priorRun(stateDir, mailbox, conversation, before, history) {
     const originalSource = receipt.originalSource ?? String(note.id);
     const original = notes.get(originalSource);
     return original?.type === 'note' && trigger.test(original.body ?? '') ? { key, originalSource, original, mode: receipt.mode } : null;
+  }
+  return null;
+}
+
+async function priorPausedRun(stateDir, mailbox, conversation, before, history, transcriptDir) {
+  const sources = history.filter(note => note.type === 'note' && /^[1-9]\d*$/.test(String(note.id)) &&
+    Number(note.id) < Number(before)).sort((a, b) => Number(b.id) - Number(a.id));
+  const notes = new Map(history.map(note => [String(note.id), note]));
+  for (const note of sources) {
+    const key = `${conversation}-${note.id}`;
+    let receipt;
+    try { receipt = JSON.parse(await readFile(join(stateDir, key + '.json'), 'utf8')); }
+    catch (error) { if (error.code === 'ENOENT') continue; throw error; }
+    if (receipt.kind || receipt.mailbox !== mailbox || receipt.conversation !== conversation) continue;
+    const owned = notes.get(String(receipt.ownNote));
+    if (owned?.type !== 'note') continue;
+    const progress = owned.body?.replace(/^<p>/i, '');
+    const isPaused = receipt.paused === true || progress?.startsWith(noteMarker(key) + 'Đang tạm dừng.');
+    if (!isPaused) continue;
+    const originalSource = receipt.originalSource ?? String(note.id);
+    const original = notes.get(originalSource);
+    if (original?.type !== 'note' || !trigger.test(original.body ?? '')) continue;
+    const session = (!receipt.sessionId || !receipt.transcriptPath)
+      ? await findSessionForKey(key, transcriptDir).catch(() => null)
+      : null;
+    const sessionId = receipt.sessionId ?? session?.sessionId;
+    const transcriptPath = receipt.transcriptPath ?? session?.transcriptPath;
+    return {
+      key,
+      originalSource,
+      original,
+      mode: receipt.mode,
+      worktreeKey: receipt.worktreeKey ?? key,
+      ...(sessionId ? { sessionId } : {}),
+      ...(transcriptPath ? { transcriptPath } : {}),
+    };
   }
   return null;
 }
@@ -689,6 +759,46 @@ async function attachReviewedEvidence(api, config, key, signal) {
   return failures;
 }
 
+export function startWorktreePrecreate(configPath, key, { workspace = process.cwd(), logDir, signal } = {}) {
+  const worktreeScript = fileURLToPath(new URL('./benny-worktree.mjs', import.meta.url));
+  let logFd;
+  if (logDir) {
+    mkdirSync(logDir, { recursive: true });
+    logFd = openSync(join(logDir, 'worktree-precreate.log'), 'a', 0o600);
+  }
+  const stdio = logFd === undefined ? 'ignore' : ['ignore', logFd, logFd];
+  const child = spawn(process.execPath, [worktreeScript, 'prepare', configPath, key], {
+    cwd: workspace,
+    env: { ...process.env, HSTACK_BENNY_WORKSPACE: workspace },
+    stdio,
+    windowsHide: true,
+  });
+  let settled = false;
+  const stop = () => {
+    if (settled || !child.pid) return;
+    if (process.platform === 'win32') {
+      spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
+    } else {
+      try { child.kill('SIGTERM'); } catch {}
+    }
+  };
+  signal?.addEventListener('abort', stop, { once: true });
+  const done = new Promise(resolve => {
+    const finish = code => {
+      if (settled) return;
+      settled = true;
+      signal?.removeEventListener('abort', stop);
+      if (logFd !== undefined) {
+        try { closeSync(logFd); } catch {}
+      }
+      resolve({ ok: code === 0, code: code ?? null });
+    };
+    child.once('error', () => finish(1));
+    child.once('close', code => finish(code));
+  });
+  return { child, stop, done };
+}
+
 export async function dispatchAndVerify(api, config, claim, dispatch, signal) {
   const { key } = claim;
   async function stopRun(runnerError) {
@@ -696,13 +806,37 @@ export async function dispatchAndVerify(api, config, claim, dispatch, signal) {
     await recordEvent(config.stateDir, key, 'finished', { status: 'stopped' });
     return { status: 'stopped', runnerError };
   }
+  async function pauseRun(runnerError) {
+    const session = await findSessionForKey(key, config.transcriptDir).catch(() => null);
+    const receiptPath = join(config.stateDir, key + '.json');
+    try {
+      const existing = JSON.parse(await readFile(receiptPath, 'utf8'));
+      await writeFile(receiptPath, JSON.stringify({
+        ...existing,
+        paused: true,
+        ...(session?.sessionId ? { sessionId: session.sessionId } : {}),
+        ...(session?.transcriptPath ? { transcriptPath: session.transcriptPath } : {}),
+        pausedAt: new Date().toISOString(),
+      }));
+    } catch {}
+    await update(api, config, key, {
+      status: 'paused',
+      summary: 'Operator đã tạm dừng lượt này bằng [pause]. Gửi [resume] để chạy tiếp đúng phiên và worktree.',
+    });
+    await recordEvent(config.stateDir, key, 'finished', {
+      status: 'paused',
+      ...(session?.sessionId ? { sessionId: session.sessionId } : {}),
+    });
+    return { status: 'paused', runnerError };
+  }
+  const abortRun = runnerError => (signal?.reason === 'pause' ? pauseRun(runnerError) : stopRun(runnerError));
   let runnerError;
   try {
     if (!signal?.aborted) await dispatch(claim, signal);
   } catch (error) {
     runnerError = error;
   }
-  if (signal?.aborted) return stopRun(runnerError);
+  if (signal?.aborted) return abortRun(runnerError);
   const { current, marker } = await ownedNote(api, config, key);
   const progress = current.body.replace(/^<p>/i, '').slice(marker.length);
   const wasFinalizing = progress.startsWith(finalizingLabel + '. ');
@@ -714,8 +848,8 @@ export async function dispatchAndVerify(api, config, claim, dispatch, signal) {
     runnerError ??= new Error(summary);
   }
 
-  const failures = status === 'stopped' ? [] : await attachReviewedEvidence(api, config, key, signal);
-  if (signal?.aborted) return stopRun(runnerError);
+  const failures = (status === 'stopped' || status === 'paused') ? [] : await attachReviewedEvidence(api, config, key, signal);
+  if (signal?.aborted) return abortRun(runnerError);
   if (failures.length) {
     const note = await ownedNote(api, config, key);
     let value = note.current.body;
@@ -791,6 +925,30 @@ export async function watch(api, config, {
         });
       }
       return count;
+    },
+    pause(ticket, source) {
+      let count = 0;
+      for (const job of jobs) {
+        if (job.ticket !== ticket || Number(job.key.split('-')[1]) >= Number(source) || job.controller.signal.aborted) continue;
+        count++;
+        job.controller.abort('pause');
+        if (job.running) continue;
+        job.running = true;
+        job.done = job.progress.then(async () => {
+          const receiptPath = join(config.stateDir, job.key + '.json');
+          try {
+            const existing = JSON.parse(await readFile(receiptPath, 'utf8'));
+            await writeFile(receiptPath, JSON.stringify({ ...existing, paused: true, pausedAt: new Date().toISOString() }));
+          } catch {}
+          await onProgress(job.key, {
+            status: 'paused', summary: 'Operator đã tạm dừng lượt này khi còn trong hàng đợi. Gửi [resume] để chạy tiếp.'
+          });
+        }).catch(error => onError(error, job.key)).finally(() => {
+          jobs.delete(job);
+          refresh();
+        });
+      }
+      return count;
     }
   };
   const refresh = () => {
@@ -804,6 +962,9 @@ export async function watch(api, config, {
         job.running = true;
         const request = job.project ? { key: job.key, app: job.app } : { key: job.key };
         if (job.previousKey) request.previousKey = job.previousKey;
+        if (job.worktreeKey) request.worktreeKey = job.worktreeKey;
+        if (job.resumeSessionId) request.resumeSessionId = job.resumeSessionId;
+        if (job.resumeTranscriptPath) request.resumeTranscriptPath = job.resumeTranscriptPath;
         if (job.mode) request.mode = job.mode;
         job.done = job.progress
           .then(() => writeActiveJob(config.stateDir, job, ownerPid))
@@ -856,7 +1017,8 @@ export async function watch(api, config, {
             }
           }
           jobs.add({ key: claim.key, app, mode, project, ticket: claim.ticket.id, number: claim.ticket.number ?? claim.ticket.id,
-            previousKey: claim.previousKey, controller: new AbortController(), dependencies, progress: Promise.resolve() });
+            previousKey: claim.previousKey, worktreeKey: claim.worktreeKey, resumeSessionId: claim.resumeSessionId,
+            resumeTranscriptPath: claim.resumeTranscriptPath, controller: new AbortController(), dependencies, progress: Promise.resolve() });
           refresh();
         }
         if (!signal.aborted && !commandsOnly && cursorPath) {
@@ -932,6 +1094,19 @@ function terminateRunner(pid) {
   });
 }
 
+export function skillReference(env, name) {
+  const runner = basename(env.HSTACK_BENNY_RUNNER ?? "").toLowerCase();
+  const commandCode = /^cmdc(?:\.exe|\.cmd)?$/.test(runner)
+    || /^command-code(?:\.exe)?$/.test(runner)
+    || (process.platform !== "win32" && /^cmd(?:\.exe)?$/.test(runner));
+  return commandCode ? "the " + name + " skill" : "/hstack:" + name;
+}
+
+function batchCommandLine(executable, args) {
+  const quote = arg => '"' + arg.replaceAll('"', '\\"') + '"';
+  return '"' + [executable, ...args].map(quote).join(" ") + '"';
+}
+
 export function createDispatcher(env, { logDir } = {}) {
   const executable = env.HSTACK_BENNY_RUNNER;
   const cwd = env.HSTACK_BENNY_WORKSPACE;
@@ -974,7 +1149,7 @@ export function createDispatcher(env, { logDir } = {}) {
     spawnGate = wait.catch(() => {});
     return wait;
   };
-  return async ({ key, app, previousKey, mode }, signal) => {
+  return async ({ key, app, previousKey, worktreeKey, resumeSessionId, resumeTranscriptPath, mode }, signal) => {
     if (!/^[1-9]\d*-[1-9]\d*$/.test(key)) {
       throw new Error('Invalid Benny request key.');
     }
@@ -985,15 +1160,21 @@ export function createDispatcher(env, { logDir } = {}) {
       : routes
       ? ' Identify the app from the ticket, resolve it with the route helper, and stop at triage if no unique route exists.'
       : ' Use the workspace-owned Benny configuration.';
-    const prompt = mode === 'verify'
-      ? 'Run /hstack:hstack-helpscout-intake for acknowledged verification-only request ' + key +
+    const intakeSkill = skillReference(env, "hstack-helpscout-intake");
+    const isSessionResume = Boolean(resumeSessionId || resumeTranscriptPath);
+    const activeWorktreeKey = worktreeKey ?? (isSessionResume ? previousKey : undefined) ?? key;
+    const prompt = isSessionResume
+      ? `This session was paused by the operator and has now been resumed under new Help Scout request key ${key} (previous key: ${previousKey ?? key}, worktree key: ${activeWorktreeKey}). ` +
+        `Use HSTACK_BENNY_REQUEST_KEY (${key}) for all helpscout-intake.mjs commands (stage, update, attach, mention), reuse the existing worktree for ${activeWorktreeKey} and any uncommitted edits already present without redoing completed steps, continue from where you stopped, and record the final outcome in the new receipt-owned note.`
+      : mode === 'verify'
+      ? 'Run ' + intakeSkill + ' for acknowledged verification-only request ' + key +
         '.' + routing + (previousKey ? ' Continue the prior verification run using previousKey and previousProgress from resume. Reuse verified evidence, check current state, and resume the unfinished verification.' : '') +
         ' This is a [verify] run for a merged PR or fixed issue: do NOT edit source code, open a new PR, or leave permanent merchant/CS Dashboard changes. You MAY use standard Benny verification fixtures and temporary campaign/embed workflows (such as team test shop campaigns or wizz-support-scoped campaign tests) as long as you restore everything afterward.' +
         ' Replay the reported journey on the target or production environment (following verify-existing-fix.md when a PR or commit is linked), confirm whether the bug is resolved or still recurs, and check adjacent regressions.' +
         ' Save run logs, raw captures, and temp files under HSTACK_BENNY_RUN_DIR (logs/, raw/, tmp/) and never inside app repos or ad-hoc workspace folders.' +
         ' Save visually verified, annotated evidence files or reviewed videos to HSTACK_BENNY_EVIDENCE_DIR. The watcher uploads them after the runner exits.' +
         ' Save the outcome (done if verified fixed, failed if the bug still recurs or regressed, blocked if a prerequisite is missing) in the receipt-owned internal note. The watcher verifies evidence delivery before sending the completion mention.'
-      : 'Run /hstack:hstack-helpscout-intake for acknowledged request ' + key +
+      : 'Run ' + intakeSkill + ' for acknowledged request ' + key +
         '.' + routing + (previousKey ? ' Continue the prior run using previousKey and previousProgress from resume. Reuse verified evidence, check current state, and resume the unfinished work.' : '') +
         ' Own reproduction and verification as the coordinator. For a shared-source repair, use the documented Benny investigation and implementation workers before review.' +
         ' Save run logs, raw captures, and temp files under HSTACK_BENNY_RUN_DIR (logs/, raw/, tmp/) and never inside app repos or ad-hoc workspace folders.' +
@@ -1020,12 +1201,21 @@ export function createDispatcher(env, { logDir } = {}) {
         const effort = mode === 'verify' ? verifyEffort : defaultEffort;
         const runnerArgs = [...args];
         if (effort && !runnerArgs.includes('--effort')) runnerArgs.push('--effort', effort);
+        if (resumeSessionId) {
+          runnerArgs.push('--resume', resumeSessionId);
+        } else if (resumeTranscriptPath && !skillReference(env, 'x').startsWith('/')) {
+          runnerArgs.push('--session', resumeTranscriptPath);
+        }
         runnerArgs.push(prompt);
-        const runner = spawn(executable, runnerArgs, {
+        const batch = process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(executable);
+        const runner = spawn(batch ? 'cmd.exe' : executable, batch
+          ? ['/d', '/s', '/c', batchCommandLine(executable, runnerArgs)]
+          : runnerArgs, {
           cwd,
           env: {
             ...env,
             HSTACK_BENNY_REQUEST_KEY: key,
+            HSTACK_BENNY_WORKTREE_KEY: activeWorktreeKey,
             ...(mode ? { HSTACK_BENNY_MODE: mode } : {}),
             ...(dirs ? {
               HSTACK_BENNY_RUN_DIR: dirs.runDir,
@@ -1035,7 +1225,9 @@ export function createDispatcher(env, { logDir } = {}) {
               HSTACK_BENNY_TMP_DIR: dirs.tmpDir,
             } : {}),
           },
-          stdio: ['ignore', output, output], windowsHide: true, detached: process.platform !== 'win32'
+          stdio: ['ignore', output, output], windowsHide: true,
+          windowsVerbatimArguments: batch,
+          detached: process.platform !== 'win32'
         });
         const stop = () => {
           if (runner.pid) stopping = Promise.resolve().then(() => terminateRunner(runner.pid))
@@ -1115,21 +1307,49 @@ async function main([command, key, ...otherArgs]) {
         routes,
         onProgress: async (key, report) => {
           await update(api, config, key, report);
-          if (report.status === 'stopped') await recordEvent(config.stateDir, key, 'finished', { status: 'stopped' });
+          if (report.status === 'stopped' || report.status === 'paused') {
+            await recordEvent(config.stateDir, key, 'finished', { status: report.status });
+          }
         },
         onError: (error, key) => console.error(`${key}: ${error.message}`),
         onClaim: async (claim, runnerSignal) => {
           console.log(JSON.stringify(claim));
+          const projectConfig = claim.mode !== 'verify' && routes && claim.app && Object.hasOwn(routes, claim.app)
+            ? routes[claim.app]
+            : null;
+          const workspace = env.HSTACK_BENNY_WORKSPACE || process.cwd();
+          const worktreeKey = claim.worktreeKey ?? claim.key;
+          let precreate = null;
+          let finalStatus = null;
           try {
             if (!runnerSignal.aborted) {
               await recordEvent(config.stateDir, claim.key, 'started');
               await update(api, config, claim.key, { status: 'running', summary: 'Chuẩn bị · Đang nạp ticket và ngữ cảnh của lượt chạy.' });
+              if (projectConfig) {
+                const { logDir } = runDirectories(resolveRunsDir(config.stateDir, config.runsDir), claim.key);
+                precreate = startWorktreePrecreate(projectConfig, worktreeKey, { workspace, logDir, signal: runnerSignal });
+              }
             }
           } catch (error) {
             console.error(`${claim.key}: ${error.message}`);
           }
-          const result = await dispatchAndVerify(api, config, claim, dispatch, runnerSignal);
-          if (result.runnerError) console.error(`${claim.key}: ${result.runnerError.message}`);
+          try {
+            const result = await dispatchAndVerify(api, config, claim, dispatch, runnerSignal);
+            finalStatus = result.status;
+            if (result.runnerError) console.error(`${claim.key}: ${result.runnerError.message}`);
+          } finally {
+            if (precreate) {
+              precreate.stop();
+              await precreate.done;
+            }
+            if (projectConfig && finalStatus !== 'paused') {
+              try {
+                cleanupUnusedWorktree(projectConfig, worktreeKey, { workspace });
+              } catch (error) {
+                console.error(`${claim.key}: Worktree cleanup failed: ${error.message}`);
+              }
+            }
+          }
         },
         onRateLimit: () => console.error('Help Scout rate limit reached. Retrying in 60 seconds.')
       });

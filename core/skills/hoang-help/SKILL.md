@@ -43,7 +43,7 @@ Use the active harness's skill selector or invocation syntax. Refer to the [docu
 
 If cost is the worry, say where the tokens go and how to spend fewer. hstack spends extra tokens on subagents and review panels. Rerun `/setup-hstack` and pick a smaller budget or cheaper models. A role set to `auto` or `inherit-parent` runs on the chat's model, which saves tokens when the chat runs on Auto or a cheaper model. A shorter panel list runs fewer subagents, one for each entry. Save `/hoang-mode` for work that needs rigor.
 
-hstack ships for Cursor, Claude Code, Codex CLI, and Antigravity. Read the [active harness adapter](hstack-harness) for skill invocation and tool mapping.
+hstack ships for Cursor, Claude Code, Codex CLI, Antigravity, and Command Code. Read the [active harness adapter](hstack-harness) for skill invocation and tool mapping.
 
 The adapters map worktrees, delegation, and optional model overrides. Use the current host's scheduling tools when a playbook mentions Cursor's `/loop`.
 

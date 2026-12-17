@@ -52,8 +52,8 @@ Với chạy thủ công trên terminal, truyền các tệp môi trường cho 
 
 | Biến | Giá trị |
 | --- | --- |
-| `HSTACK_BENNY_RUNNER` | Đường dẫn tuyệt đối đến chương trình runner (ví dụ `C:/Users/<user>/.local/bin/claude.exe`). |
-| `HSTACK_BENNY_RUNNER_ARGS` | Mảng JSON các đối số đứng trước prompt (ví dụ `["--print"]` cho Claude Code hoặc `["exec"]` cho Codex). |
+| `HSTACK_BENNY_RUNNER` | Đường dẫn tuyệt đối đến chương trình runner (ví dụ `C:/Users/<user>/.local/bin/claude.exe` hoặc `C:/Users/<user>/AppData/Roaming/npm/cmdc.cmd`). |
+| `HSTACK_BENNY_RUNNER_ARGS` | Mảng JSON các đối số đứng trước prompt (ví dụ `["--print"]` cho Claude Code, `["-p", "--yolo", "--trust"]` cho Command Code hoặc `["exec"]` cho Codex). |
 | `HSTACK_BENNY_WORKSPACE` | Đường dẫn tuyệt đối đến workspace chứa các repo và `benny-config/` (ví dụ `D:/Agapi`). |
 | `HSTACK_BENNY_APP_ROUTES` | Đường dẫn tuyệt đối đến tệp JSON ánh xạ `app-id` sang đường dẫn tuyệt đối của tệp config Benny tương ứng. |
 | `HSTACK_BENNY_CONFIGURATION` | Đường dẫn tuyệt đối đến config Benny nếu watcher chỉ phục vụ một app và không đặt `HSTACK_BENNY_APP_ROUTES`. |

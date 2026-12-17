@@ -1,4 +1,4 @@
-import { appendFile, readFile, readdir } from 'node:fs/promises';
+import { appendFile, readFile, readdir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
 import { createServer } from 'node:http';
@@ -12,9 +12,49 @@ export const stageLabels = Object.freeze({
 const stages = Object.keys(stageLabels);
 export const fields = ['input_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens', 'output_tokens'];
 const state = process.env.HSTACK_HELPSCOUT_STATE_DIR ?? join(process.env.LOCALAPPDATA ?? homedir(), 'hstack-helpscout', 'state');
-const project = process.env.HSTACK_CLAUDE_TRANSCRIPTS ?? join(homedir(), '.claude', 'projects', 'D--Agapi');
+const claudeProject = process.env.HSTACK_CLAUDE_TRANSCRIPTS ?? join(homedir(), '.claude', 'projects', 'D--Agapi');
+const commandCodeProject = process.env.HSTACK_COMMANDCODE_TRANSCRIPTS ?? join(homedir(), '.commandcode', 'projects', 'd-agapi');
+const defaultTranscriptDirs = [claudeProject, commandCodeProject];
 const keyPattern = /^[1-9]\d*-[1-9]\d*$/;
 export const zero = () => Object.fromEntries(fields.map(field => [field, 0]));
+
+function resolveTranscriptDirs(transcriptDir) {
+  if (transcriptDir == null) return defaultTranscriptDirs;
+  if (Array.isArray(transcriptDir)) return [...new Set(transcriptDir.filter(Boolean))];
+  return [transcriptDir];
+}
+
+function extractRequestKey(rows) {
+  for (const row of rows) {
+    let text;
+    if (row.type === 'user' && typeof row.message?.content === 'string') {
+      text = row.message.content;
+    } else if (row.type === 'message' && row.message?.role === 'user' && Array.isArray(row.message?.content)) {
+      text = row.message.content.map(item => (item?.type === 'text' ? item.text : '')).join('\n');
+    }
+    const key = text?.match(/acknowledged (?:verification-only )?request ([1-9]\d*-[1-9]\d*)/)?.[1];
+    if (key) return key;
+  }
+  return undefined;
+}
+
+function extractAssistantRow(row) {
+  if (row.type === 'assistant') {
+    return { id: row.message?.id, content: row.message?.content, usage: row.message?.usage };
+  }
+  if (row.type === 'message' && row.message?.role === 'assistant') {
+    const usage = row.usage
+      ? {
+          input_tokens: row.usage.inputTokens ?? 0,
+          cache_creation_input_tokens: row.usage.cacheWriteTokens ?? 0,
+          cache_read_input_tokens: row.usage.cacheReadTokens ?? 0,
+          output_tokens: row.usage.outputTokens ?? 0,
+        }
+      : null;
+    return { id: row.message?.meta?.messageId ?? row.id, content: row.message?.content, usage };
+  }
+  return null;
+}
 
 async function jsonLines(path) {
   try {
@@ -29,44 +69,66 @@ async function jsonLines(path) {
 }
 
 async function names(path) {
-  try { return (await readdir(path)).filter(name => name.endsWith('.jsonl')); }
+  try { return (await readdir(path)).filter(name => name.endsWith('.jsonl') && !name.endsWith('.checkpoints.jsonl')); }
   catch (error) { if (error.code === 'ENOENT') return []; throw error; }
 }
 
-export async function latestActivities(keys, transcriptDir = project) {
+export async function findSessionForKey(key, transcriptDir) {
+  if (!keyPattern.test(String(key ?? ''))) return null;
+  let best = null;
+  for (const dir of resolveTranscriptDirs(transcriptDir)) {
+    for (const file of await names(dir)) {
+      const fullPath = join(dir, file);
+      const rows = await jsonLines(fullPath);
+      if (extractRequestKey(rows) !== key) continue;
+      const cmdcSession = rows.find(row => row.type === 'session' && typeof row.id === 'string')?.id;
+      const claudeSession = rows.find(row => typeof row.sessionId === 'string')?.sessionId;
+      const sessionId = cmdcSession ?? claudeSession ?? basename(file, '.jsonl');
+      const mtimeMs = (await stat(fullPath).catch(() => null))?.mtimeMs ?? 0;
+      if (!best || mtimeMs >= best.mtimeMs) {
+        best = { sessionId, transcriptPath: fullPath, mtimeMs };
+      }
+    }
+  }
+  return best ? { sessionId: best.sessionId, transcriptPath: best.transcriptPath } : null;
+}
+
+export async function latestActivities(keys, transcriptDir) {
   const pending = new Set(keys);
   const result = new Map();
   if (!pending.size) return result;
-  for (const file of await names(transcriptDir)) {
-    const rows = await jsonLines(join(transcriptDir, file));
-    const initial = rows.find(row => row.type === 'user' && typeof row.message?.content === 'string');
-    const key = initial?.message.content.match(/acknowledged request ([1-9]\d*-[1-9]\d*)/)?.[1];
-    if (!pending.has(key)) continue;
-    for (const row of rows.slice().reverse()) {
-      if (row.type !== 'assistant' || !Array.isArray(row.message?.content)) continue;
-      const tool = row.message.content.findLast(item => item.type === 'tool_use');
-      if (!tool) continue;
-      const name = tool.name ?? '';
-      let label;
-      if (/^mcp__chrome[_-]devtools__/.test(name)) {
-        label = /navigate|new_page/.test(name) ? 'Mở trang trong Chrome để kiểm tra'
-          : /override/.test(name) ? 'Thử bản sửa bằng Chrome Local Overrides'
-          : /network/.test(name) ? 'Kiểm tra request hoặc phản hồi mạng trong Chrome'
-          : 'Kiểm tra trạng thái trang hoặc tương tác trong Chrome';
-      } else if (/^(Edit|Write|MultiEdit)$/.test(name)) {
-        const fileName = basename(String(tool.input?.file_path ?? '').replaceAll('\\', '/'));
-        label = /^[\w.-]+\.(?:[cm]?[jt]sx?|css|liquid|rs|py|vue)$/i.test(fileName)
-          ? `Sửa mã nguồn trong ${fileName}` : 'Chỉnh sửa tệp trong workspace';
-      } else if (/^(Bash|PowerShell)$/.test(name)) {
-        const description = tool.input?.description ?? '';
-        label = /\bbuild\b/i.test(description) ? 'Chạy build để kiểm tra bản sửa'
-          : /\btest\b/i.test(description) ? 'Chạy kiểm thử'
-          : 'Chạy lệnh kiểm tra trong workspace';
-      } else if (/^(Read|Grep|Glob)$/.test(name)) label = 'Đọc hoặc tìm kiếm mã nguồn và bằng chứng';
-      if (!label) continue;
-      const previous = result.get(key);
-      if (!previous || previous.at < row.timestamp) result.set(key, { label, at: row.timestamp });
-      break;
+  for (const dir of resolveTranscriptDirs(transcriptDir)) {
+    for (const file of await names(dir)) {
+      const rows = await jsonLines(join(dir, file));
+      const key = extractRequestKey(rows);
+      if (!pending.has(key)) continue;
+      for (const row of rows.slice().reverse()) {
+        const assistant = extractAssistantRow(row);
+        if (!assistant || !Array.isArray(assistant.content)) continue;
+        const tool = assistant.content.findLast(item => item.type === 'tool_use');
+        if (!tool) continue;
+        const name = tool.name ?? '';
+        let label;
+        if (/^mcp__chrome[_-]devtools__/.test(name)) {
+          label = /navigate|new_page/.test(name) ? 'Mở trang trong Chrome để kiểm tra'
+            : /override/.test(name) ? 'Thử bản sửa bằng Chrome Local Overrides'
+            : /network/.test(name) ? 'Kiểm tra request hoặc phản hồi mạng trong Chrome'
+            : 'Kiểm tra trạng thái trang hoặc tương tác trong Chrome';
+        } else if (/^(Edit|Write|MultiEdit|edit_file|write_file|multi_edit)$/.test(name)) {
+          const fileName = basename(String(tool.input?.file_path ?? tool.input?.path ?? '').replaceAll('\\', '/'));
+          label = /^[\w.-]+\.(?:[cm]?[jt]sx?|css|liquid|rs|py|vue)$/i.test(fileName)
+            ? `Sửa mã nguồn trong ${fileName}` : 'Chỉnh sửa tệp trong workspace';
+        } else if (/^(Bash|PowerShell|shell_command)$/.test(name)) {
+          const description = tool.input?.description ?? '';
+          label = /\bbuild\b/i.test(description) ? 'Chạy build để kiểm tra bản sửa'
+            : /\btest\b/i.test(description) ? 'Chạy kiểm thử'
+            : 'Chạy lệnh kiểm tra trong workspace';
+        } else if (/^(Read|Grep|Glob|read_file|grep|glob|list_files)$/.test(name)) label = 'Đọc hoặc tìm kiếm mã nguồn và bằng chứng';
+        if (!label) continue;
+        const previous = result.get(key);
+        if (!previous || previous.at < row.timestamp) result.set(key, { label, at: row.timestamp });
+        break;
+      }
     }
   }
   return result;
@@ -97,41 +159,44 @@ function ticketFromHistory(rows, conversation) {
     }
   }
 }
-export async function report({ stateDir = state, transcriptDir = project, conversationId } = {}) {
+export async function report({ stateDir = state, transcriptDir, conversationId, keys } = {}) {
   const runs = new Map();
-  for (const file of await names(transcriptDir)) {
-    const rows = await jsonLines(join(transcriptDir, file));
-    const initial = rows.find(row => row.type === 'user' && typeof row.message?.content === 'string');
-    const key = initial?.message.content.match(/acknowledged request ([1-9]\d*-[1-9]\d*)/)?.[1];
-    if (!key) continue;
-    const conversation = key.split('-')[0];
-    if (conversationId && conversation !== conversationId) continue;
-    let run = runs.get(key);
-    if (!run) {
-      const receipt = await readFile(join(stateDir, key + '.json'), 'utf8').then(JSON.parse).catch(error => {
-        if (error.code !== 'ENOENT') throw error;
-        return {};
-      });
-      const markers = (await jsonLines(join(stateDir, key + '.stages.jsonl'))).filter(m => stages.includes(m.phase) && Number.isFinite(Date.parse(m.at))).sort((a,b) => a.at.localeCompare(b.at));
-      run = { key, conversation, ticket: receipt.ticketNumber, markers, messages: new Map() };
-      runs.set(key, run);
-    }
-    run.ticket ??= ticketFromHistory(rows, conversation);
-    const phaseAt = at => run.markers.findLast(marker => marker.at <= at)?.phase ?? 'unknown';
-    const collect = (records, phase) => {
-      for (const row of records) {
-        const message = row.message;
-        if (row.type !== 'assistant' || !message?.id || !message.usage) continue;
-        const old = run.messages.get(message.id);
-        run.messages.set(message.id, { phase: old?.phase ?? phase(row.timestamp), usage: message.usage });
+  const keySet = keys ? new Set(keys) : null;
+  for (const dir of resolveTranscriptDirs(transcriptDir)) {
+    for (const file of await names(dir)) {
+      const rows = await jsonLines(join(dir, file));
+      const key = extractRequestKey(rows);
+      if (!key) continue;
+      const sourceConversation = key.split('-')[0];
+      if ((conversationId || keySet) && sourceConversation !== conversationId && !keySet?.has(key)) continue;
+      const conversation = conversationId ?? sourceConversation;
+      let run = runs.get(key);
+      if (!run) {
+        const receipt = await readFile(join(stateDir, key + '.json'), 'utf8').then(JSON.parse).catch(error => {
+          if (error.code !== 'ENOENT') throw error;
+          return {};
+        });
+        const markers = (await jsonLines(join(stateDir, key + '.stages.jsonl'))).filter(m => stages.includes(m.phase) && Number.isFinite(Date.parse(m.at))).sort((a,b) => a.at.localeCompare(b.at));
+        run = { key, conversation, ticket: receipt.ticketNumber, markers, messages: new Map() };
+        runs.set(key, run);
       }
-    };
-    collect(rows, phaseAt);
-    const children = join(transcriptDir, file.slice(0, -6), 'subagents');
-    for (const child of await names(children)) {
-      const records = await jsonLines(join(children, child));
-      const first = records.find(row => row.timestamp)?.timestamp;
-      collect(records, () => phaseAt(first));
+      run.ticket ??= ticketFromHistory(rows, sourceConversation);
+      const phaseAt = at => run.markers.findLast(marker => marker.at <= at)?.phase ?? 'unknown';
+      const collect = (records, phase) => {
+        for (const row of records) {
+          const assistant = extractAssistantRow(row);
+          if (!assistant?.id || !assistant.usage) continue;
+          const old = run.messages.get(assistant.id);
+          run.messages.set(assistant.id, { phase: old?.phase ?? phase(row.timestamp), usage: assistant.usage });
+        }
+      };
+      collect(rows, phaseAt);
+      const children = join(dir, file.slice(0, -6), 'subagents');
+      for (const child of await names(children)) {
+        const records = await jsonLines(join(children, child));
+        const first = records.find(row => row.timestamp)?.timestamp;
+        collect(records, () => phaseAt(first));
+      }
     }
   }
   const tickets = new Map();

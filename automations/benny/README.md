@@ -4,7 +4,7 @@ Benny handles support requests from Help Scout. The watcher launches a coordinat
 
 1. Run `hstack-setup-benny` once for the workspace. Prepare a workspace-owned configuration from the [example](templates/configuration.example.json).
 2. Run `hstack-triage-issue-reports` with an open Help Scout conversation and the configuration path.
-3. Run `hstack-reproduce-and-fix-issues` with the accepted triage output and configuration path. Pass the intent to publish a draft explicitly if desired.
+3. Run `hstack-reproduce-and-fix-issues` with the accepted triage output and configuration path. Verified repository code fixes open a draft PR by default unless the request explicitly asks to keep changes local or skip PR creation.
 
 Use the [Benny policy](policy.md) throughout. Help Scout is read-only by default. The coordinator may add one internal note only on explicit request. Configure the watcher and runner using the [Help Scout intake guide](../../docs/guide/07-helpscout-intake.md).
 

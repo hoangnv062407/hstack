@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { extractReturnSlug, findExistingAdminPage, normalizeShopSlug, parseSelectedPageId } from '../scripts/open-shopify-admin.mjs';
+import { extractReturnSlug, findChallengePage, findExistingAdminPage, normalizeShopSlug, parseSelectedPageId } from '../scripts/open-shopify-admin.mjs';
 
 test('normalizeShopSlug extracts clean store slug from domains and URLs', () => {
   assert.equal(normalizeShopSlug('production-ykwcxpee.myshopify.com'), 'production-ykwcxpee');
@@ -46,4 +46,36 @@ test('extractReturnSlug resolves redirected store slug from challenge return_url
   assert.equal(extractReturnSlug(challengeUrl), 'minicoton-prod');
   assert.equal(extractReturnSlug('https://admin.shopify.com/challenges/user_verification'), null);
   assert.equal(extractReturnSlug('https://admin.shopify.com/challenges/user_verification?return_url=https%3A%2F%2Fevil.example%2Fstore%2Ffoo'), null);
+});
+
+test('findChallengePage, findExistingAdminPage, and parseSelectedPageId handle bare-URL lines', () => {
+  const bareChallengePages = [
+    '## Pages',
+    '1: production (https://production-ykwcxpee.myshopify.com/) [selected]',
+    '5: https://admin.shopify.com/challenges/user_verification?token=abc&return_url=https%3A%2F%2Fadmin.shopify.com%2Fstore%2Fproduction-ykwcxpee',
+  ].join('\n');
+  assert.deepEqual(findChallengePage(bareChallengePages), {
+    pageId: 5,
+    url: 'https://admin.shopify.com/challenges/user_verification?token=abc&return_url=https%3A%2F%2Fadmin.shopify.com%2Fstore%2Fproduction-ykwcxpee',
+  });
+
+  const selectedBareChallenge = [
+    '## Pages',
+    '5: https://admin.shopify.com/challenges/user_verification?token=abc [selected]',
+  ].join('\n');
+  assert.deepEqual(findChallengePage(selectedBareChallenge), {
+    pageId: 5,
+    url: 'https://admin.shopify.com/challenges/user_verification?token=abc',
+  });
+
+  const bareAdminAndDev = [
+    '## Pages',
+    '4: https://dev.shopify.com/dashboard/129364052/stores?searchTerm=production-ykwcxpee',
+    '8: https://admin.shopify.com/store/production-ykwcxpee/themes',
+  ].join('\n');
+  assert.equal(parseSelectedPageId(bareAdminAndDev), 4);
+  assert.deepEqual(findExistingAdminPage(bareAdminAndDev, 'production-ykwcxpee'), {
+    pageId: 8,
+    url: 'https://admin.shopify.com/store/production-ykwcxpee/themes',
+  });
 });

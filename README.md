@@ -21,6 +21,7 @@ The setup script checks Node.js, creates `.env` from `.env.example` when missing
 - **Cursor** — syncs into `~/.cursor/plugins/local/hstack/`.
 - **Codex CLI** — syncs `hstack-*` skills and agents into `~/.agents/` and `~/.codex/agents/`.
 - **Antigravity** — syncs into `~/.gemini/config/`.
+- **Command Code** — syncs `hstack-*` skills and agents into `~/.commandcode/skills/` and `~/.commandcode/agents/`, with docs in `~/.commandcode/hstack/`.
 
 Options: `--check` verifies `dist/` without building or installing, `--skip-build` prints the summary only, `--no-env` skips `.env` creation, `--help`.
 
@@ -32,6 +33,7 @@ Open a new session and invoke a skill with the syntax for your harness. The gene
 | Cursor | `/hstack-<skill>` — e.g. `/hstack-help`, `/hstack-setup` |
 | Codex CLI | `$hstack-<skill>` — e.g. `$hstack-help`, `$hstack-setup` |
 | Antigravity | `/hstack-<skill>` — e.g. `/hstack-help`, `/hstack-setup` |
+| Command Code | `/hstack-<skill>` — e.g. `/hstack-help`, `/hstack-setup` |
 
 ## Build
 
@@ -55,6 +57,7 @@ A plain build (`node scripts/build-harnesses.mjs` or `npm run build`) also insta
 | Claude Code | `node scripts/setup.mjs` registers the local marketplace and installs `hstack@hstack-local`; for a one-off test use `claude --plugin-dir ./dist/claude-code`. | `/hstack:hstack-triage-issue-reports` |
 | Codex CLI | `node scripts/setup.mjs` syncs `hstack-*` skills and agents into `~/.agents/` and `~/.codex/agents/`. For a workspace-local install, copy from `dist/codex/` and merge `AGENTS.md`. | `$hstack-triage-issue-reports` |
 | Antigravity | `node scripts/setup.mjs` syncs into `~/.gemini/config/`. For a workspace-local install, copy from `dist/antigravity/` and merge `.agents/AGENTS.md`. | `/hstack-triage-issue-reports` |
+| Command Code | `node scripts/setup.mjs` syncs `hstack-*` skills and agents into `~/.commandcode/skills/` and `~/.commandcode/agents/`, with docs in `~/.commandcode/hstack/`. For a workspace-local install, copy from `dist/command-code/.commandcode/` and merge `.commandcode/AGENTS.md`. | `/hstack-triage-issue-reports` |
 
 For a shared Codex and Antigravity checkout, install the shared skills and documentation once, keep both agent directories, and follow the adapter for the active harness.
 

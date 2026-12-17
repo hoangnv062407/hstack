@@ -16,7 +16,7 @@ Prepare the following tools before building and installing:
 | Python 3 + Pillow | `pip install pillow` | The `annotate-evidence.py` script for cropping and annotating screenshots. |
 | `ffmpeg` | Available on `PATH` | Trimming and compressing MP4 evidence files below 10 MB. |
 | Google Chrome (Windows) | English UI, with a profile already signed in to Help Scout, the Shopify Partner/Dev Dashboard, the staging store, and a Shop test account | Chrome DevTools MCP and the helper that accepts the `Allow remote debugging?` dialog. |
-| Harness / Runner CLI | Claude Code (`claude.exe`), Codex CLI, Cursor, or Antigravity, signed in | Running skills and the background Benny agent. |
+| Harness / Runner CLI | Claude Code (`claude.exe`), Codex CLI, Cursor, Antigravity, or Command Code (`cmdc`), signed in | Running skills and the background Benny agent. |
 
 Check the Node.js version with `node -v`. If it is below 22, install a newer release before continuing.
 
@@ -44,6 +44,7 @@ node scripts/setup.mjs
    - **Cursor**: syncs into `~/.cursor/plugins/local/hstack/`.
    - **Codex CLI**: syncs `hstack-*` skills and agents into `~/.agents/` and `~/.codex/agents/`.
    - **Antigravity**: syncs into `~/.gemini/config/`.
+   - **Command Code**: syncs `hstack-*` skills and agents into `~/.commandcode/skills/` and `~/.commandcode/agents/`, with docs in `~/.commandcode/hstack/`.
 
 Useful flags:
 
@@ -82,6 +83,7 @@ Skill names in the source and documentation always use the `hstack-<name>` form.
 | Cursor | `/hstack-<skill-name>` | `/hstack-help` | `/hstack-setup` |
 | Codex CLI | `$hstack-<skill-name>` | `$hstack-help` | `$hstack-setup` |
 | Antigravity | `/hstack-<skill-name>` | `/hstack-help` | `/hstack-setup` |
+| Command Code | `/hstack-<skill-name>` | `/hstack-help` | `/hstack-setup` |
 
 The generator writes the matching syntax into every bundled `SKILL.md`, agent, and Benny document. When adding documentation, write skill names as `hstack-<name>` in prose and consult the table above for a concrete command, so the `/hstack-mode`-on-the-wrong-harness problem does not return.
 
@@ -95,6 +97,7 @@ Use this section when `setup.mjs` does not detect a harness or when you need to 
 | Claude Code | From the hstack source, run `claude --plugin-dir ./dist/claude-code` to try it; or add the local marketplace and install as shown below. | `/hstack:hstack-help` |
 | Codex CLI | From `dist/codex/`, copy `.agents/skills/hstack-*`, `.agents/hstack/`, and `.codex/agents/hstack-*.toml` into the target workspace. Merge the generated `AGENTS.md` guidance into the existing file. | `$hstack-help` or select it via `/skills` |
 | Antigravity | From `dist/antigravity/`, copy `.agents/skills/hstack-*`, `.agents/hstack/`, and `.agents/agents/hstack-*.md` into the target workspace. Merge the generated `.agents/AGENTS.md` guidance into the existing file. | `/hstack-help` |
+| Command Code | From `dist/command-code/`, copy `.commandcode/skills/hstack-*`, `.commandcode/hstack/`, and `.commandcode/agents/hstack-*.md` into the target workspace, or copy them into `~/.commandcode/` for every project. Merge `.commandcode/AGENTS.md` when installing in a workspace. | `/hstack-help` |
 
 For Claude Code, if you prefer a local marketplace, run these two commands from the `hstack` source directory:
 

@@ -49,7 +49,7 @@ Reserve real UI interactions (`click`, `fill`) for the actual customer-visible j
 
 ### Create fixtures on the team test shop
 
-Use the configured `production-ykwcxpee.myshopify.com` environment to create the products, gifts, campaigns, discounts, accounts or theme setup needed for the test. For example, to test a GWP threshold interacting with a percentage discount, reproduce the relevant threshold, discount, combination settings and subtotal behavior using a synthetic cart. Record which fixture IDs the run created and the previous values of any settings it edits. At the end, restore those values, remove run-created fixtures, clear overrides or test cart contents, and verify cleanup in Chrome DevTools MCP.
+Use the configured `production-ykwcxpee.myshopify.com` environment to create the products, gifts, campaigns, discounts, accounts or theme setup needed for the test. Use `production-ykwcxpee.myshopify.com` whenever the merchant shop lacks required prerequisites (products, add-ons, campaign setup, or admin access) for a scenario that can be simulated independently of the merchant's theme, and **not** for theme-specific conflicts. For example, to test a GWP threshold interacting with a percentage discount, reproduce the relevant threshold, discount, combination settings and subtotal behavior using a synthetic cart. Record which fixture IDs the run created and the previous values of any settings it edits. At the end, restore those values, remove run-created fixtures, clear overrides or test cart contents, and verify cleanup in Chrome DevTools MCP.
 
 ### Merchant storefront password
 
