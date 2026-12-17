@@ -6,6 +6,7 @@ Read the [shared conventions](shared.md).
 | --- | --- |
 | Bundled skill | Invoke `/hstack:hstack-…` or read the installed `SKILL.md`. |
 | Task / subagent type | Use `Agent` with a supported type, such as `hstack:hstack-hoang-agent`, `hstack:hstack-comment-sicko`, or `general-purpose`. Use enforceable read-only tool permissions when required. |
+| Swarm fan-out | Spawn parallel workers in one turn with `Agent` (`subagent_type: "Explore"` for read-only; `"hstack:hstack-hoang-agent"` or `"general-purpose"` with `isolation: "worktree"` for writers; `run_in_background: true`). Omit `model` to inherit the parent unless overridden in `~/.claude/rules/hstack-models.md`. Keep Chrome DevTools MCP and live Shopify store verification on the coordinator. |
 | Cloud / branch | Use `isolation: "worktree"` for parallel edits when supported. Give the worker the exact base SHA. |
 | Background, resume, attachments | Use fields accepted by the active Agent tool. Pass file paths or prior findings in the brief when a field is unavailable. |
 | Model and reasoning | Translate Cursor defaults only where there is a host equivalent. Keep optional role overrides in `~/.claude/rules/hstack-models.md`. |
