@@ -440,7 +440,7 @@ test('runs [verify] immediately without waiting for or blocking the queue', asyn
   const since = '2026-11-20T00:00:00Z';
   const stateDir = await mkdtemp(join(tmpdir(), 'hstack-helpscout-verify-'));
   const config = { mailbox: 4, stateDir, since, operatorIds: [5] };
-  const routes = { cart: 'D:/Agapi/benny-config/cart-drawer.json' };
+  const routes = { cart: 'D:/Code/Agapi/benny-config/cart-drawer.json' };
   const history = new Map([
     ['10', [{ id: 22, type: 'note', body: '[hstack] [cart] fix 1', createdBy: { type: 'user', id: 5 }, createdAt: since }]],
     ['11', [{ id: 23, type: 'note', body: '[hstack] [cart] fix 2', createdBy: { type: 'user', id: 5 }, createdAt: since }]]
@@ -497,7 +497,7 @@ test('respects external active jobs from a draining watcher and skips commands o
   const since = '2026-11-20T00:00:00Z';
   const stateDir = await mkdtemp(join(tmpdir(), 'hstack-helpscout-handoff-'));
   const config = { mailbox: 4, stateDir, since, operatorIds: [5] };
-  const routes = { cart: 'D:/Agapi/benny-config/cart-drawer.json', beta: 'D:/Agapi/benny-config/bogo-plus.json' };
+  const routes = { cart: 'D:/Code/Agapi/benny-config/cart-drawer.json', beta: 'D:/Code/Agapi/benny-config/bogo-plus.json' };
   await mkdir(join(stateDir, 'active-jobs'), { recursive: true });
   const externalMarker = join(stateDir, 'active-jobs', '10-22.json');
   await writeFile(externalMarker, JSON.stringify({
@@ -969,7 +969,7 @@ test('counts Command Code JSONL transcripts in [usage] and [status] with Thời 
     { type: 'message', id: 'u1', timestamp: since, message: { role: 'user', content: [{ type: 'text', text: 'Run hstack-helpscout-intake for acknowledged request 30-22.' }] } },
     {
       type: 'message', id: 'a1', timestamp: since,
-      message: { role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'edit_file', input: { path: 'D:/Agapi/app.ts' } }], meta: { messageId: 'cmdc-msg-1' } },
+      message: { role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'edit_file', input: { path: 'D:/Code/Agapi/app.ts' } }], meta: { messageId: 'cmdc-msg-1' } },
       usage: { inputTokens: 1000, outputTokens: 50, cacheReadTokens: 200, cacheWriteTokens: 100 }
     }
   ].map(row => JSON.stringify(row)).join('\n'));

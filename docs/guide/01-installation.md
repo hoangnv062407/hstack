@@ -71,7 +71,7 @@ After changing the source, run:
 npm run build
 ```
 
-This rebuilds `dist/`, updates the Claude Code plugin when content changes, syncs Cursor/Codex/Antigravity, and schedules a Help Scout watcher update when the watcher is running. Open a new session to use the new build (Benny opens a fresh session for every ticket).
+This rebuilds `dist/`, updates the Claude Code plugin when content changes, syncs Cursor/Codex/Antigravity/Command Code, and schedules a Help Scout watcher update when the watcher is running. Open a new session to use the new build (Benny opens a fresh session for every ticket).
 
 ## 3. Invocation syntax per harness
 
@@ -135,7 +135,7 @@ Example MCP configuration (replace absolute paths with your machine's):
         "--autoConnect",
         "--category-network-mocks",
         "--filesystem-root",
-        "D:/Agapi",
+        "D:/Code/Agapi",
         "--no-usage-statistics"
       ]
     }

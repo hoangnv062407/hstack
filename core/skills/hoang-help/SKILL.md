@@ -77,7 +77,12 @@ The default answer is `/hoang-mode`, which runs most of the others when its step
 | Know what a small diff could break outside itself | [`/blast-radius`](../blast-radius/SKILL.md) |
 | Settle types and module shape before code that crosses a function boundary | [`/architect`](../architect/SKILL.md) |
 | Get several attempts at one brief, merged into the best one | [`/arena`](../arena/SKILL.md) |
-| Run parallel checks over slices, or race workers, as cloud agents | [`/swarm`](../swarm/SKILL.md) |
+| Run parallel checks over slices, or race workers in isolated worktrees / subagents | [`/swarm`](../swarm/SKILL.md) |
+| Set up Benny & Help Scout support automation | `/setup-benny` |
+| Triage one Help Scout ticket into a sanitized handoff | `/triage-issue-reports` |
+| Reproduce, fix, and verify a support issue via Benny | `/reproduce-and-fix-issues` |
+| Claim and run an authorized `[hstack]` Help Scout request | `/helpscout-intake` |
+| Ensure a BOGO+ shop has a working Custom Cart Refresh Script | `/bogo-cart-refresh` |
 | Have different models review a diff and try to break it | [`/interrogate`](../interrogate/SKILL.md) |
 | Fix a bug test-first when a cheap local test exists | [`/tdd`](../tdd/SKILL.md) |
 | Apply TypeScript rules to `.ts` or `.tsx` work | [`/typescript-best-practices`](../typescript-best-practices/SKILL.md) |
@@ -142,7 +147,7 @@ Principles are one-rule skills that `/hoang-mode` reads and cites in its replies
 | A new model choice had no effect | The rule from `/setup-hstack` applies to new chats. Start one. |
 | Runs cost more than expected | See the cost paragraph under Get set up. |
 | A skill didn't load on its own | Invoke it through the host's skill selector or ask the router to load it for the relevant task. |
-| Parallel agents overwrote each other | Give each agent its own worktree, or run them as cloud agents, which each get their own machine. |
+| Parallel agents overwrote each other | Give each agent its own isolated git worktree so they never share mutable state. |
 | An overnight run moved but finished nothing | `/loop` needs a check that can pass or fail, not a duration. See [troubleshooting](../../../docs/guide/06-troubleshooting.md). |
 | The reply claims success from a green build | Ask for the real command, flow, stored value, or profile. That's the prove-it-works principle. |
 

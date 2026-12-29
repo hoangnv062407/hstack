@@ -36,7 +36,7 @@ Swap in the real paths, skills, and done checks. Informal wording works.
 - `/interrogate the whole branch, but skeptically. don't change anything yet. no nitpicks unless it's a real bug or regression.` Read the Dropped list too.
 - `/create-formal-verification-skill prove <property> holds in <module>, even when <steps> interleave or retry.` After merges or refactors in that code: `/maintain-formal-verification-skill`.
 - `/swarm check every package under <dir> against its check script. one worker per package. one report.`
-- `/hoang-mode open the pr. small ordered commits, evidence in the description.`
+- `/hoang-mode open the pr. small ordered commits, ticket url or empty body.`
 - `/hoang-mode babysit this pr. get it green.` For status only: `/hoang-mode check on pr <number>. anything outstanding?`
 - `/hoang-mode land the stack.`
 

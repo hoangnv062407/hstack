@@ -64,9 +64,9 @@ A new feature is not done when the happy path works. Build a scenario matrix, fa
 | Cross-feature | interactions with discounts, gifts, cart, checkout, other apps or blocks; shared `localStorage`, metafields, and cart properties; precedence and duplicate payloads |
 | Regression | existing flows that must stay byte-identical, plus adjacent flows named in the ticket |
 
-**Fan out the scenario writers.** Use `hstack-swarm` (or direct `hstack-agent` delegates) to give each worker one slice: UI/UX, functional boundaries, cross-feature integration, and failure injection. Every brief names the scope, how to drive the app, the evidence to return, and requires a `PASS`, `ISSUES`, or `BLOCKED` result. A worker that can prove a defect reports every issue it can prove, with reproduction steps and evidence.
+**Fan out the scenario writers.** Use `hstack-swarm` (or direct `hstack-hoang-agent` delegates) to give each worker one slice: UI/UX, functional boundaries, cross-feature integration, and failure injection. Every brief names the scope, how to drive the app, the evidence to return, and requires a `PASS`, `ISSUES`, or `BLOCKED` result. A worker that can prove a defect reports every issue it can prove, with reproduction steps and evidence.
 
-**Run, don't read.** Workers exercise the real surface (Chrome DevTools MCP, CLI runtime, API or event log), not just the diff. When a case will be re-run, they write it as a durable scenario or script. A gap is reported as a gap; the case is never weakened to make it pass.
+**Run, don't read.** Workers exercise their scoped local/CLI/source runtime checks (keep Chrome DevTools MCP and live Shopify store verification on the coordinator). When a case will be re-run, write it as a durable scenario or script. A gap is reported as a gap; the case is never weakened to make it pass.
 
 **Gate and keep.** Fix what the matrix finds, re-run it, and keep the cases that proved real bugs. Turn them into a project-local verification skill with `hstack-create-verification-skill`; its feature map and `cross-feature-interactions.md` / `perf-and-ui-ux.md` files are where those scenarios live for the next change. The feature is done only when the matrix passes on the named surfaces, cross-feature cases pass, and the regression set is unchanged.
 

@@ -18,7 +18,7 @@ Benny saves the result by default, then tries to send a Help Scout `@mention` to
 
 To re-verify a merged PR or an already-fixed issue (without changing code or opening a new PR), use `[verify]` (for example `[verify] [cart-drawer] Re-check after PR #33 merged`, or `[verify] [silent] ...`). A `[verify]` run starts immediately, does not wait in the queue, and does not block other `[hstack]` runs.
 
-See the [app ID, Help Scout tag, and Benny config table](08-calling-benny-from-tickets.md#app-id) to choose the syntax for each app. That guide also has examples for the `[status]` and `[usage]` lookup commands.
+See the [app ID, Help Scout tag, and Benny config table](08-calling-benny-from-tickets.md#app-ids) to choose the syntax for each app. That guide also has examples for the `[status]` and `[usage]` lookup commands.
 
 ### Reading the state
 
@@ -54,10 +54,10 @@ For manual terminal runs, pass the environment files to Node.js with the `--env-
 | --- | --- |
 | `HSTACK_BENNY_RUNNER` | Absolute path to the runner program (for example `C:/Users/<user>/.local/bin/claude.exe` or `C:/Users/<user>/AppData/Roaming/npm/cmdc.cmd`). |
 | `HSTACK_BENNY_RUNNER_ARGS` | A JSON array of arguments placed before the prompt (for example `["--print"]` for Claude Code, `["-p", "--yolo", "--trust"]` for Command Code, or `["exec"]` for Codex). |
-| `HSTACK_BENNY_WORKSPACE` | Absolute path to the workspace that holds the repositories and `benny-config/` (for example `D:/Agapi`). |
+| `HSTACK_BENNY_WORKSPACE` | Absolute path to the workspace that holds the repositories and `benny-config/` (for example `D:/Code/Agapi`). |
 | `HSTACK_BENNY_APP_ROUTES` | Absolute path to the JSON file that maps `app-id` to the absolute path of the corresponding Benny config file. |
 | `HSTACK_BENNY_CONFIGURATION` | Absolute path to a Benny config when the watcher serves a single app and `HSTACK_BENNY_APP_ROUTES` is not set. |
-| `HSTACK_BENNY_RUNS_DIR` | The directory for each run's `logs/`, `raw/`, `evidence/`, and `tmp/` (for example `D:/hstack-helpscout/runs`). |
+| `HSTACK_BENNY_RUNS_DIR` | The directory for each run's `logs/`, `raw/`, `evidence/`, and `tmp/` (for example `D:/Code/hstack-helpscout/runs`). |
 | `HSTACK_BENNY_EFFORT` | Reasoning level for `[hstack]` runs (`low`, `medium`, `high`). |
 | `HSTACK_BENNY_VERIFY_EFFORT` | Reasoning level for `[verify]` runs (for example `low`). |
 | `HSTACK_BENNY_WORKER_EFFORT` | Reasoning level for `benny-repair-worker.mjs` (`low`, `medium`, `high`). |
@@ -92,8 +92,8 @@ Besides `.env`, prepare the following JSON files (outside Git):
 
 ```json
 {
-  "bogo-plus": "D:/Agapi/benny-config/bogo-plus.json",
-  "snap-b2b": "D:/Agapi/benny-config/snap-b2b.json"
+  "bogo-plus": "D:/Code/Agapi/benny-config/bogo-plus.json",
+  "snap-b2b": "D:/Code/Agapi/benny-config/snap-b2b.json"
 }
 ```
 
@@ -151,8 +151,8 @@ The watcher scans every 20 seconds when the API keeps up. The first pass uses th
 
 You can pass `-EnvFile` and `-CredentialsEnvFile` to select different environment files. Check `watch.err` for API or startup errors, `watch.log` for accepted request IDs, and `watch-update.log` to follow the watcher's self-update. Stop the watcher before changing credentials.
 
-When building locally with the `hstack-local` marketplace installed, run `node scripts/build-harnesses.mjs` to update Claude Code and schedule the Windows watcher update in the background (the watcher stops accepting new runs, finishes the current run, then loads the new build). Use `--build-only` when you only need `dist/`.
+When building locally with the `hstack-local` marketplace installed, run `node scripts/build-harnesses.mjs` to rebuild `dist/`, update Claude Code, sync Cursor/Codex/Antigravity/Command Code, and schedule the Windows watcher update in the background (the watcher stops accepting new runs, finishes the current run, then loads the new build). Use `--build-only` when you only need `dist/`.
 
 ### Rule: check the CS Dashboard before changing source
 
-Before changing source, Benny must check the CS Dashboard settings or overrides for the correct app and shop. When an appropriate option exists, Benny verifies it on staging or through a local browser experiment first. If it chooses a source change, the result note must state which settings were checked and why the CS Dashboard option did not satisfy the request.
+Before changing source, Benny must check the CS Dashboard settings or overrides for the correct app and shop. When saving Custom JS on CS Dashboard, reject `MutationObserver`, `setTimeout`, and any code that force-enables or overrides native App Editor toggles at runtime. On non-`[verify]` `[hstack] [bogo-plus]` runs, Benny has standing authorization to save `wizz_custom.cart_refresh_script` when empty (or back up and overwrite it when fixing a cart refresh defect). Verify UI/CSS/JS overrides against the rendered widget on the merchant theme. If Benny chooses a source change, the result note must state which settings were checked and why the CS Dashboard option did not satisfy the request.

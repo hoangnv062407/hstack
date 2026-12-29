@@ -1,6 +1,8 @@
 # Verify an existing fix
 
-Use this verification-only workflow when a concrete pull request or merged commit plausibly addresses the reported symptom. Keep the artifact, its branch, and its PR untouched.
+Use this verification-only workflow strictly when checking an **unmerged / pre-production** fix (for example, an open PR or local commit not yet deployed to production) using isolated worktrees. Keep the artifact, its branch, and its PR untouched.
+
+> **Not for `[verify]` runs on production:** When running `[verify]` for a fix that is already merged and deployed on production/live, verify directly on the target or live storefront without creating worktrees or reproducing an old pre-fix baseline.
 
 ## Select the artifact and revisions
 

@@ -54,10 +54,10 @@ Với chạy thủ công trên terminal, truyền các tệp môi trường cho 
 | --- | --- |
 | `HSTACK_BENNY_RUNNER` | Đường dẫn tuyệt đối đến chương trình runner (ví dụ `C:/Users/<user>/.local/bin/claude.exe` hoặc `C:/Users/<user>/AppData/Roaming/npm/cmdc.cmd`). |
 | `HSTACK_BENNY_RUNNER_ARGS` | Mảng JSON các đối số đứng trước prompt (ví dụ `["--print"]` cho Claude Code, `["-p", "--yolo", "--trust"]` cho Command Code hoặc `["exec"]` cho Codex). |
-| `HSTACK_BENNY_WORKSPACE` | Đường dẫn tuyệt đối đến workspace chứa các repo và `benny-config/` (ví dụ `D:/Agapi`). |
+| `HSTACK_BENNY_WORKSPACE` | Đường dẫn tuyệt đối đến workspace chứa các repo và `benny-config/` (ví dụ `D:/Code/Agapi`). |
 | `HSTACK_BENNY_APP_ROUTES` | Đường dẫn tuyệt đối đến tệp JSON ánh xạ `app-id` sang đường dẫn tuyệt đối của tệp config Benny tương ứng. |
 | `HSTACK_BENNY_CONFIGURATION` | Đường dẫn tuyệt đối đến config Benny nếu watcher chỉ phục vụ một app và không đặt `HSTACK_BENNY_APP_ROUTES`. |
-| `HSTACK_BENNY_RUNS_DIR` | Thư mục lưu `logs/`, `raw/`, `evidence/`, `tmp/` của từng run (ví dụ `D:/hstack-helpscout/runs`). |
+| `HSTACK_BENNY_RUNS_DIR` | Thư mục lưu `logs/`, `raw/`, `evidence/`, `tmp/` của từng run (ví dụ `D:/Code/hstack-helpscout/runs`). |
 | `HSTACK_BENNY_EFFORT` | Mức suy luận cho lượt `[hstack]` (`low`, `medium`, `high`). |
 | `HSTACK_BENNY_VERIFY_EFFORT` | Mức suy luận riêng cho lượt `[verify]` (ví dụ `low`). |
 | `HSTACK_BENNY_WORKER_EFFORT` | Mức suy luận cho `benny-repair-worker.mjs` (`low`, `medium`, `high`). |
@@ -92,8 +92,8 @@ Ngoài `.env`, chuẩn bị các tệp JSON sau (ngoài Git):
 
 ```json
 {
-  "bogo-plus": "D:/Agapi/benny-config/bogo-plus.json",
-  "snap-b2b": "D:/Agapi/benny-config/snap-b2b.json"
+  "bogo-plus": "D:/Code/Agapi/benny-config/bogo-plus.json",
+  "snap-b2b": "D:/Code/Agapi/benny-config/snap-b2b.json"
 }
 ```
 
@@ -151,8 +151,8 @@ Watcher quét mỗi 20 giây khi API đáp ứng kịp. Vòng đầu dùng mốc
 
 Có thể truyền `-EnvFile` và `-CredentialsEnvFile` để chỉ định tệp môi trường khác. Xem `watch.err` để biết lỗi API hoặc lỗi khởi chạy, `watch.log` để xem mã yêu cầu đã tiếp nhận, và `watch-update.log` để theo dõi quá trình tự cập nhật watcher. Dừng watcher trước khi thay thông tin xác thực.
 
-Khi build cục bộ với marketplace `hstack-local` đã cài, chạy `node scripts/build-harnesses.mjs` để cập nhật Claude Code và xếp lịch cập nhật watcher Windows trong nền (watcher tự ngừng nhận lượt mới, hoàn tất lượt đang chạy rồi nạp bản mới). Dùng `--build-only` khi chỉ cần build ra `dist/`.
+Khi build cục bộ với marketplace `hstack-local` đã cài, chạy `node scripts/build-harnesses.mjs` để build lại `dist/`, cập nhật Claude Code, đồng bộ Cursor/Codex/Antigravity/Command Code và xếp lịch cập nhật watcher Windows trong nền (watcher tự ngừng nhận lượt mới, hoàn tất lượt đang chạy rồi nạp bản mới). Dùng `--build-only` khi chỉ cần build ra `dist/`.
 
 ### Quy tắc kiểm tra CS Dashboard trước khi sửa source
 
-Trước khi sửa source, Benny phải kiểm tra cài đặt hoặc override của CS Dashboard cho đúng app và shop. Nếu có phương án phù hợp, Benny kiểm chứng trước trên staging hoặc bằng thử nghiệm cục bộ trong trình duyệt. Nếu chọn sửa source, ghi chú kết quả phải nêu rõ cài đặt đã kiểm tra và lý do phương án CS Dashboard không đáp ứng yêu cầu.
+Trước khi sửa source, Benny phải kiểm tra cài đặt hoặc override của CS Dashboard cho đúng app và shop. Khi lưu Custom JS trên CS Dashboard, từ chối `MutationObserver`, `setTimeout` và mọi đoạn code tự bật/ghi đè cấu hình gốc trong App Editor ở runtime. Với lượt `[hstack] [bogo-plus]` không phải `[verify]`, Benny có quyền lưu `wizz_custom.cart_refresh_script` khi trống (hoặc backup và ghi đè khi sửa lỗi cart refresh). Xác minh override UI/CSS/JS trên widget render thật ở theme shop khách. Nếu chọn sửa source, ghi chú kết quả phải nêu rõ cài đặt đã kiểm tra và lý do phương án CS Dashboard không đáp ứng yêu cầu.

@@ -6,10 +6,10 @@ Benny tự động hóa (hoặc chạy theo yêu cầu) quy trình từ ticket H
 
 ## 1. Cấu trúc workspace
 
-Ví dụ với workspace gốc `D:\Agapi`:
+Ví dụ với workspace gốc `D:\Code\Agapi`:
 
 ```text
-D:\Agapi\
+D:\Code\Agapi\
 ├── hstack\                         # Mã nguồn hstack và tệp .env
 ├── benny-config\                   # Cấu hình Benny cho từng app (<app-id>.json)
 │   ├── bogo-plus.json
@@ -39,6 +39,7 @@ Dùng `hstack-setup-benny` hoặc chép từ [config mẫu](../../../automations
   - `targets`: dùng cho repo chứa nhiều sub-project độc lập (như `theme-extensions/*` trong `snap-b2b` và `wi2b`). Mỗi entry gồm `cwd`, `installCommand`, `buildCommand`, `overrideAssets`.
 - **`helpScout`**: `origin` (`https://secure.helpscout.net`) và `mailbox` (tên hộp thư).
 - **`verificationSkill`** *(tùy chọn)*: đường dẫn tương đối tới `SKILL.md` kiểm chứng riêng của app.
+- **`localDev`** *(tùy chọn, dùng cho `benny-local-dev.mjs` trên `hoang2nd.myshopify.com`)*: `devCommand`, `devArgs`, `webPort`, `hmrPort`, `localhostPort`, `dockerContainers`, `requiredPorts` và `adminUrl`.
 - **`staging`**:
   - `origin`: HTTPS origin của shop staging (ví dụ `https://production-ykwcxpee.myshopify.com`).
   - `storefrontOrigins` *(tùy chọn)*: danh sách origin storefront bổ sung.
@@ -72,7 +73,7 @@ Ví dụ khai báo `targets` cho repo nhiều sub-project như `snap-b2b`:
 
 ### Kiểm tra config trước khi chạy
 
-Luôn chạy `preflight.mjs validate` từ **thư mục gốc workspace** (nơi chứa các repo app, ví dụ `D:\Agapi`):
+Luôn chạy `preflight.mjs validate` từ **thư mục gốc workspace** (nơi chứa các repo app, ví dụ `D:\Code\Agapi`):
 
 ```sh
 node hstack/automations/benny/scripts/preflight.mjs benny-config/bogo-plus.json validate
@@ -87,7 +88,10 @@ Trong gói đã cài, các script nằm dưới `<benny-scripts>` (`benny/script
 | `helpscout-intake.mjs bootstrap KEY [APP_ID...]` | Gộp `resume`, đếm attachment, `route`, đọc config và chạy `preflight` trong 1 lệnh | Đầu mỗi lượt chạy ticket |
 | `helpscout-intake.mjs attachments KEY [OUTDIR] [--ids ID1,ID2]` | Tải toàn bộ (hoặc theo ID) tệp đính kèm từ conversation (mặc định vào `HSTACK_BENNY_RAW_DIR/attachments`) | Khi ticket có ảnh/video đính kèm cần xem |
 | `helpscout-intake.mjs verify-note KEY` | Đọc lại receipt-owned note, parse trạng thái, section, attachment và trạng thái `@mention` | Khi cần xác minh note đã đăng hoặc debug |
-| `benny-worktree.mjs prepare <config> <key> [--target <name>] [--build]` | Tạo linked worktree cô lập, kiểm tra `node_modules` không phải symlink/junction, cài dependencies và build nếu có `--build` | Chỉ gọi sau khi chốt cần sửa source hoặc Local Overrides từ source |
+| `helpscout-intake.mjs stage KEY PHASE "DETAIL"` | Ghi chuyển công đoạn và cập nhật Internal Note sở hữu | Trước triage và mỗi lần đổi giai đoạn |
+| `benny-local-dev.mjs start\|stop\|status <config> [worktree]` | Khởi chạy Docker/DB/Redis và `shopify app dev` trên `hoang2nd` (tự fallback `--use-localhost` khi Cloudflare Quick Tunnel bị rate-limit) | Khi kiểm chứng Embedded Admin UI hoặc backend routes |
+| `run-agent-pointer.mjs attach\|caption\|press\|clear` | Hiển thị con trỏ Benny và phụ đề tiếng Việt khi quay video | Trước `screencast_start` và sau khi dừng quay |
+| `benny-worktree.mjs prepare <config> <key> [--target <name>] [--build]` | Tạo linked worktree cô lập, kiểm tra `node_modules` không phải symlink/junction, cài dependencies và build nếu có `--build` | Watcher tự tạo sẵn worktree gốc khi khởi chạy; chỉ gọi thủ công nếu thiếu hoặc cần `--target` sub-project |
 | `benny-worktree.mjs build <config> <worktree> [--target <name>]` | Build lại sau khi sửa code và trả về danh sách `overrideAssets` | Trước khi kiểm chứng lại bản sửa |
 | `benny-worktree.mjs remove <config> <worktree>` | Gỡ worktree thuộc run | Khi dọn dẹp kết thúc run |
 | `open-shopify-admin.mjs <myshopify-domain>` | Mở hoặc tái sử dụng tab Shopify Admin qua Partner Dashboard | Khi cần vào Admin merchant |
@@ -100,6 +104,6 @@ Trong gói đã cài, các script nằm dưới `<benny-scripts>` (`benny/script
 
 1. Mở đúng conversation trong phiên Chrome đã đăng nhập Help Scout.
 2. Chạy `hstack-triage-issue-reports` với conversation đang mở và đường dẫn config. Kết quả `ready` cung cấp triệu chứng, hành vi mong đợi, dấu hiệu xác nhận lỗi và fixture cần dựng. Nếu thiếu dữ liệu, giữ kết quả `needs-evidence` hoặc `blocked`.
-3. Chạy `hstack-reproduce-and-fix-issues` với kết quả `ready` và cùng config. Benny kiểm tra CS Dashboard trước, sau đó mới tạo worktree qua `benny-worktree.mjs` nếu cần sửa source. Nếu đạt toàn bộ kiểm tra, Benny mặc định mở draft PR với thân rỗng.
+3. Chạy `hstack-reproduce-and-fix-issues` với kết quả `ready` và cùng config. Benny kiểm tra CS Dashboard trước, dùng `wizz-support` / draft theme `Live - Wizz Support` / điều tra read-only app bên thứ ba khi phù hợp, chạy `bogo-cart-refresh` cho các lượt BOGO+ không phải `[verify]`, và lưu toàn bộ log/raw/evidence/tmp trong `HSTACK_BENNY_RUN_DIR`. Nếu đạt toàn bộ kiểm tra, Benny mở draft PR với link ticket Help Scout trong body (hoặc rỗng nếu không có link ticket).
 
-Help Scout mặc định chỉ đọc. Chỉ coordinator được phép thêm một Internal Note khi bạn yêu cầu rõ hoặc khi chạy qua watcher. Xem đầy đủ quy tắc tại [Benny policy](../../../automations/benny/policy.md) và cấu hình chạy nền tại [07 · Tiếp nhận yêu cầu từ Help Scout](07-tiep-nhan-helpscout.md).
+Xem đầy đủ quy tắc tại [Benny policy](../../../automations/benny/policy.md) và cấu hình chạy nền (chuẩn hóa dùng `.env` của repo) tại [07 · Tiếp nhận yêu cầu từ Help Scout](07-tiep-nhan-helpscout.md).

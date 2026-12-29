@@ -2,7 +2,7 @@
 
 > Vietnamese: [Read this page in Vietnamese](vi/README.md)
 
-hstack shares engineering skills and playbooks across Cursor, Claude Code, Codex CLI, Antigravity, and Command Code. Benny adds a Help Scout ticket workflow for Shopify staging.
+hstack shares engineering skills and playbooks across Cursor, Claude Code, Codex CLI, Antigravity, and Command Code. Benny adds a Help Scout ticket workflow for Shopify apps (merchant storefronts, CS Dashboard, `hoang2nd` local dev, and staging when appropriate).
 
 | What you want | Guide |
 | --- | --- |

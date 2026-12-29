@@ -6,7 +6,7 @@ Benny handles support requests from Help Scout. The watcher launches a coordinat
 2. Run `hstack-triage-issue-reports` with an open Help Scout conversation and the configuration path.
 3. Run `hstack-reproduce-and-fix-issues` with the accepted triage output and configuration path. Verified repository code fixes open a draft PR by default unless the request explicitly asks to keep changes local or skip PR creation.
 
-Use the [Benny policy](policy.md) throughout. Help Scout is read-only by default. The coordinator may add one internal note only on explicit request. Configure the watcher and runner using the [Help Scout intake guide](../../docs/guide/07-helpscout-intake.md).
+Use the [Benny policy](policy.md) throughout. Authorized Help Scout intake runs post progress notes, evidence attachments, and the `@mention` completion note automatically via the Inbox API. Configure the watcher and runner using the [Help Scout intake guide](../../docs/guide/07-helpscout-intake.md).
 
 ## Chrome DevTools MCP consent on Windows
 
@@ -14,7 +14,7 @@ The [Chrome MCP wrapper](scripts/chrome-mcp-with-consent.mjs) starts the [consen
 
 For ticket runs the wrapper refuses requests to create a named `isolatedContext`. Benny starts in the existing Chrome window and checks for an authorized signed-in account before starting sign-in or registration. A journey that requires a different identity can use a matching session already open.
 
-Connection diagnostics are stored in `state/chrome-consent` under the private Help Scout watcher directory. The JSONL filename starts with the request key when available. Entries report the MCP process start, the request and response timestamps for `initialize` and `tools/list`, and any outstanding startup requests when the client disconnects or the process exits. Browser connection entries report helper startup and readiness, the `list_pages` request and result, and whether the dialog was found and Allow invoked. Manual sessions use the `session` prefix.
+Connection diagnostics are stored in `<runsRoot>/<key>/chrome-consent` under the configured runs directory. The JSONL filename starts with the request key when available. Entries report the MCP process start, the request and response timestamps for `initialize` and `tools/list`, and any outstanding startup requests when the client disconnects or the process exits. Browser connection entries report helper startup and readiness, the `list_pages` request and result, and whether the dialog was found and Allow invoked. Manual sessions use the `session` prefix.
 
 ```powershell
 powershell.exe -NoProfile -File <helper-path> -WaitSeconds 30

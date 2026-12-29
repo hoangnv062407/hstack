@@ -12,7 +12,7 @@ const browserEnv = Object.fromEntries(Object.entries(process.env).filter(([name]
   !/^CS_DASHBOARD_/i.test(name) && name !== 'HSTACK_STAGING_PASSWORD'));
 let config, loginCsDashboard, dashboard;
 if (!staging) {
-  const support = 'file:///D:/Agapi/Support%20Harness/src/core/';
+  const support = 'file:///D:/Code/Agapi/Support%20Harness/src/core/';
   const [{ loadConfig }, { csDashboardInfo }, login] = await Promise.all([
     import(new URL('config.mjs', support)),
     import(new URL('cs-dashboard-credentials.mjs', support)),

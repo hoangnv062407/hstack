@@ -22,7 +22,7 @@ Only edit the verification skill's own directory (its SKILL.md, features/, and a
 
 ## Pass
 
-0. **Locate the target.** Find the verification skill to maintain: the project-local skill whose body has launch/drive sections and a feature map (usually `.cursor/skills/verify-*/`). Several candidates → ask which one; none → stop and point at `/create-verification-skill` instead of inventing a target.
+0. **Locate the target.** Find the project-local verification skill in the active harness's workspace skills directory (`.claude/skills/verify-*/`, `.commandcode/skills/verify-*/`, `.agents/skills/verify-*/`, or `.cursor/skills/verify-*/`). Look for either generic `launch/drive` sections or the **Shopify App Profile** (`1-Shot Storefront Doctor`, `Data & Runtime Pipeline`, `Verification Matrix` with `Mode A · Help Scout Support` and `Mode B · Local Feature Dev (hoang2nd)`, `features/cross-feature-interactions.md`, `features/perf-and-ui-ux.md`, and `docs/support/staging-feature-map.md`). Several candidates → ask which one; none → stop and point at `/create-verification-skill` instead of inventing a target.
 
 1. **Index hygiene.** Read the feature map README and glob its sibling files. Fix missing, extra, duplicate, or dead entries. Lightweight; no generated inventory.
 

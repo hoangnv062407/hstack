@@ -1156,9 +1156,9 @@ export function createDispatcher(env, { logDir } = {}) {
     const pinned = app ? await resolveAppRoute(routes, [app]) : null;
     if (app && !pinned) throw new Error('The queued app route is unavailable.');
     const routing = pinned
-      ? ' Use only app ' + pinned.app + ' with its configured route. Stop at triage if the ticket conflicts with that app.'
+      ? ' Use only app ' + pinned.app + ' with its configured route. If the ticket belongs to a different internal app route, stop at triage. If a third-party app (not ours) appears responsible for the symptom, do NOT stop prematurely: gather storefront proof that our app is not at fault (including a with/without our app check when needed), inspect the third-party app in Shopify Admin strictly read-only if access is available, and report what needs to be changed (with annotated screenshots highlighting the exact setting when visible).'
       : routes
-      ? ' Identify the app from the ticket, resolve it with the route helper, and stop at triage if no unique route exists.'
+      ? ' Identify the app from the ticket and resolve it with the route helper. If no unique internal app route matches yet, continue read-only storefront investigation to identify which app is involved before stopping or reporting. If a ticket for one of our apps points to a third-party app (not ours), do NOT stop prematurely: gather storefront proof that our app is not at fault, inspect the third-party app in Shopify Admin strictly read-only if access is available, and report what needs to be changed (with annotated screenshots highlighting the exact setting when visible).'
       : ' Use the workspace-owned Benny configuration.';
     const intakeSkill = skillReference(env, "hstack-helpscout-intake");
     const isSessionResume = Boolean(resumeSessionId || resumeTranscriptPath);
@@ -1168,14 +1168,14 @@ export function createDispatcher(env, { logDir } = {}) {
         `Use HSTACK_BENNY_REQUEST_KEY (${key}) for all helpscout-intake.mjs commands (stage, update, attach, mention), reuse the existing worktree for ${activeWorktreeKey} and any uncommitted edits already present without redoing completed steps, continue from where you stopped, and record the final outcome in the new receipt-owned note.`
       : mode === 'verify'
       ? 'Run ' + intakeSkill + ' for acknowledged verification-only request ' + key +
-        '.' + routing + (previousKey ? ' Continue the prior verification run using previousKey and previousProgress from resume. Reuse verified evidence, check current state, and resume the unfinished verification.' : '') +
-        ' This is a [verify] run for a merged PR or fixed issue: do NOT edit source code, open a new PR, or leave permanent merchant/CS Dashboard changes. You MAY use standard Benny verification fixtures and temporary campaign/embed workflows (such as team test shop campaigns or wizz-support-scoped campaign tests) as long as you restore everything afterward.' +
-        ' Replay the reported journey on the target or production environment (following verify-existing-fix.md when a PR or commit is linked), confirm whether the bug is resolved or still recurs, and check adjacent regressions.' +
+        '.' + routing + (previousKey ? ' Continue the prior verification run using previousKey and previousProgress from bootstrap. Reuse verified evidence, check current state, and resume the unfinished verification.' : '') +
+        ' This is a [verify] run for a merged PR or fixed issue already on production/live: do NOT edit source code, open a new PR, create worktrees, or leave permanent merchant/CS Dashboard changes. You MAY use standard Benny verification fixtures and temporary campaign/embed workflows (such as team test shop campaigns or wizz-support-scoped campaign tests) as long as you restore everything afterward.' +
+        ' Replay the reported journey directly on the target or live environment (do NOT use verify-existing-fix.md), confirm whether the bug is resolved or still recurs, and check adjacent regressions.' +
         ' Save run logs, raw captures, and temp files under HSTACK_BENNY_RUN_DIR (logs/, raw/, tmp/) and never inside app repos or ad-hoc workspace folders.' +
         ' Save visually verified, annotated evidence files or reviewed videos to HSTACK_BENNY_EVIDENCE_DIR. The watcher uploads them after the runner exits.' +
         ' Save the outcome (done if verified fixed, failed if the bug still recurs or regressed, blocked if a prerequisite is missing) in the receipt-owned internal note. The watcher verifies evidence delivery before sending the completion mention.'
       : 'Run ' + intakeSkill + ' for acknowledged request ' + key +
-        '.' + routing + (previousKey ? ' Continue the prior run using previousKey and previousProgress from resume. Reuse verified evidence, check current state, and resume the unfinished work.' : '') +
+        '.' + routing + (previousKey ? ' Continue the prior run using previousKey and previousProgress from bootstrap. Reuse verified evidence, check current state, and resume the unfinished work.' : '') +
         ' Own reproduction and verification as the coordinator. For a shared-source repair, use the documented Benny investigation and implementation workers before review.' +
         ' Save run logs, raw captures, and temp files under HSTACK_BENNY_RUN_DIR (logs/, raw/, tmp/) and never inside app repos or ad-hoc workspace folders.' +
         ' Save reviewed evidence files to HSTACK_BENNY_EVIDENCE_DIR. The watcher uploads them after the runner exits.' +

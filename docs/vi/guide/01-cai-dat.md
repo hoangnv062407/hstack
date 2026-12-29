@@ -71,7 +71,7 @@ Sau mỗi lần sửa mã nguồn, chạy lại:
 npm run build
 ```
 
-Lệnh này build lại `dist/`, cập nhật plugin Claude Code khi nội dung đổi, đồng bộ Cursor/Codex/Antigravity, và xếp lịch cập nhật watcher Help Scout nếu đang chạy. Mở phiên mới để dùng bản vừa cài (Benny tự mở phiên mới cho mỗi ticket).
+Lệnh này build lại `dist/`, cập nhật plugin Claude Code khi nội dung đổi, đồng bộ Cursor/Codex/Antigravity/Command Code, và xếp lịch cập nhật watcher Help Scout nếu đang chạy. Mở phiên mới để dùng bản vừa cài (Benny tự mở phiên mới cho mỗi ticket).
 
 ## 3. Cú pháp gọi skill theo harness
 
@@ -135,7 +135,7 @@ Ví dụ cấu hình MCP (thay đường dẫn tuyệt đối theo máy của b�
         "--autoConnect",
         "--category-network-mocks",
         "--filesystem-root",
-        "D:/Agapi",
+        "D:/Code/Agapi",
         "--no-usage-statistics"
       ]
     }

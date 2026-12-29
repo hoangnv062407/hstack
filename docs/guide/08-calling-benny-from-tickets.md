@@ -19,14 +19,15 @@ The account writing the note must have its **Help Scout User ID** in `HSTACK_HEL
 | Element | Required | Usage |
 | --- | --- | --- |
 | `[hstack]` | Yes | Put it at the start of the Internal Note. The syntax accepts upper or lower case. |
-| `[app-id]` | Recommended when the app is known | Put it immediately after `[hstack]` and use the lowercase ID from the routing table. The watcher uses this ID to schedule the run before Claude starts. |
+| `[app-id]` | Recommended when the app is known | Put it immediately after `[hstack]` and use the lowercase ID from the routing table. The watcher uses this ID to schedule the run before the runner starts. |
+| `[verify]` | Optional mode | Verification-only run for a merged PR or fix already on production/live (skips the queue, creates no worktree, makes no code edits or permanent CS Dashboard changes). |
 | Request body | Yes, so Benny knows what to do | State the goal, the action to reproduce, the actual behavior, the expected behavior, and the scope of allowed changes. Benny also reads the ticket history. |
 | `[silent]` | Optional | Disables the @mention when this run completes. With `[hstack]`, put it after the app ID. With `[continue]` or `[resume]`, put it after the command. |
 | `[status]` | Standalone command | Post an Internal Note containing only this command to see the latest state and phase. |
-| `[usage]` | Standalone command | Post an Internal Note containing only this command to see the time and tokens of each Claude run on the ticket. |
+| `[usage]` | Standalone command | Post an Internal Note containing only this command to see the time and tokens of each runner session on the ticket. |
 | `[stop]` | Standalone command | Stop this ticket's running or queued runs. |
 | `[pause]` | Standalone command | Pause this ticket's running or queued runs while preserving the runner session and worktree for `[resume]`. |
-| `[continue]` | Standalone command | Create a new Claude run that resumes the most recent unfinished run on this ticket. |
+| `[continue]` | Standalone command | Create a new runner session that resumes the most recent unfinished run on this ticket. |
 | `[resume]` | Standalone command | Resume the exact runner session and worktree of the most recent paused run on this ticket. |
 
 ```text
@@ -58,7 +59,7 @@ If the app is unknown, use `[hstack]` and provide identifying clues such as the 
 
 ## Queue and states
 
-The watcher usually scans about every **60 seconds**, plus the time needed to process a scan. Acknowledgment and the Claude start are separate milestones.
+The watcher usually scans about every **20 seconds**, plus the time needed to process a scan. Acknowledgment and the runner start are separate milestones.
 
 - **Same project or same ticket** runs execute in the order the watcher accepted them. Two app IDs that point at the same Benny config share a queue.
 - **Different projects** may run in parallel. For example, a `[cart-drawer]` run and a `[bogo-plus]` run may run side by side when both are routed and neither is waiting behind a standalone run.

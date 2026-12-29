@@ -2,7 +2,7 @@
 
 > Bản tiếng Anh: [English](../README.md)
 
-hstack dùng chung các skill và playbook kỹ thuật trên Cursor, Claude Code, Codex CLI, Antigravity và Command Code. Benny bổ sung luồng xử lý ticket Help Scout trên Shopify staging.
+hstack dùng chung các skill và playbook kỹ thuật trên Cursor, Claude Code, Codex CLI, Antigravity và Command Code. Benny bổ sung luồng xử lý ticket Help Scout cho ứng dụng Shopify (storefront thật của shop, CS Dashboard, local dev `hoang2nd`, và staging khi phù hợp).
 
 | Bạn muốn | Tài liệu |
 | --- | --- |

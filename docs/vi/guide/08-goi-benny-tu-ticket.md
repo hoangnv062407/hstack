@@ -19,14 +19,15 @@ Tài khoản viết note phải có **Help Scout User ID** trong `HSTACK_HELPSCO
 | Thành phần | Bắt buộc | Cách dùng |
 | --- | --- | --- |
 | `[hstack]` | Có | Đặt ở đầu Internal Note. Cú pháp này chấp nhận chữ hoa hoặc chữ thường. |
-| `[app-id]` | Khuyến nghị khi biết app | Đặt ngay sau `[hstack]`, dùng ID chữ thường trong bảng định tuyến. Watcher dùng ID này để xếp lịch trước khi Claude bắt đầu. |
+| `[app-id]` | Khuyến nghị khi biết app | Đặt ngay sau `[hstack]`, dùng ID chữ thường trong bảng định tuyến. Watcher dùng ID này để xếp lịch trước khi runner bắt đầu. |
+| `[verify]` | Chế độ tùy chọn | Chỉ xác minh lại PR đã merge hoặc bản sửa đã lên production/live (bỏ qua hàng đợi, không tạo worktree, không sửa code hay để lại thay đổi CS Dashboard vĩnh viễn). |
 | Nội dung yêu cầu | Có để Benny biết việc cần làm | Nêu mục tiêu, thao tác cần tái hiện, hành vi thực tế, hành vi mong đợi và phạm vi được phép thay đổi. Benny đọc thêm lịch sử ticket. |
 | `[silent]` | Tùy chọn | Tắt @mention khi hoàn thành lượt này. Với `[hstack]`, đặt sau app ID. Với `[continue]` hoặc `[resume]`, đặt sau lệnh. |
 | `[status]` | Lệnh riêng | Đăng một Internal Note chỉ chứa lệnh này để xem trạng thái và công đoạn gần nhất. |
-| `[usage]` | Lệnh riêng | Đăng một Internal Note chỉ chứa lệnh này để xem thời gian và token của từng lượt Claude trên ticket. |
+| `[usage]` | Lệnh riêng | Đăng một Internal Note chỉ chứa lệnh này để xem thời gian và token của từng lượt runner trên ticket. |
 | `[stop]` | Lệnh riêng | Dừng các lượt đang chạy hoặc xếp hàng của chính ticket này. |
 | `[pause]` | Lệnh riêng | Tạm dừng lượt đang chạy hoặc xếp hàng trên ticket này và giữ nguyên session + worktree để chạy tiếp bằng `[resume]`. |
-| `[continue]` | Lệnh riêng | Tạo lượt Claude mới để tiếp tục công việc từ lượt gần nhất chưa hoàn thành trên chính ticket này. |
+| `[continue]` | Lệnh riêng | Tạo lượt runner mới để tiếp tục công việc từ lượt gần nhất chưa hoàn thành trên chính ticket này. |
 | `[resume]` | Lệnh riêng | Chạy tiếp đúng session và worktree của lượt đang tạm dừng gần nhất trên ticket này. |
 
 ```text
@@ -58,7 +59,7 @@ Nếu chưa biết app, dùng `[hstack]` và cung cấp dấu hiệu nhận di�
 
 ## Hàng đợi và trạng thái
 
-Watcher thường quét cách nhau khoảng **60 giây**, cộng thời gian xử lý lượt quét. Việc xác nhận tiếp nhận và việc khởi chạy Claude là hai mốc riêng.
+Watcher thường quét cách nhau khoảng **20 giây**, cộng thời gian xử lý lượt quét. Việc xác nhận tiếp nhận và việc khởi chạy runner là hai mốc riêng.
 
 - **Cùng project hoặc cùng ticket** chạy lần lượt theo thứ tự watcher tiếp nhận. Hai app ID trỏ về cùng tệp cấu hình Benny dùng chung hàng đợi.
 - **Khác project** có thể chạy đồng thời. Ví dụ, một lượt có `[cart-drawer]` và một lượt có `[bogo-plus]` có thể chạy song song nếu cả hai đã được định tuyến và không phải chờ một lượt chạy riêng đứng trước.

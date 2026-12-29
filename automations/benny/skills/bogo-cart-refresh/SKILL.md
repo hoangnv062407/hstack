@@ -5,15 +5,15 @@ description: Ensure a BOGO+ shop has a working per-shop Custom Cart Refresh Scri
 
 # BOGO+ custom cart refresh
 
-Use this skill for a shop running the BOGO+ app (`bogo-plus`). Its trigger condition is: the shop has BOGO+ installed and its CS Dashboard **Custom Cart Refresh Script** (`wizz_custom.cart_refresh_script`) is empty. The skill checks that condition first and no-ops when a script already exists; it never overwrites one. Exception: when the reported symptom is a drawer that shows pre-discount totals after a `cart-code` bridge code is applied, inspect the existing script for the deferred code-swap gap below and propose an update; only write with authorization.
+Use this skill for a shop running the BOGO+ app (`bogo-plus`). Its trigger condition is: the shop has BOGO+ installed and its CS Dashboard **Custom Cart Refresh Script** (`wizz_custom.cart_refresh_script`) is empty, or the existing script has a cart refresh defect. On any non-`[verify]` authorized `[hstack] [bogo-plus]` run, Benny has standing authorization to run this skill and save `wizz_custom.cart_refresh_script` directly when empty — do not skip it just because the ticket's primary issue is a code, metafield, or campaign PR. On `[verify]` runs, do NOT leave permanent CS Dashboard changes (read-only check only). When a script already exists on a non-`[verify]` run: leave it alone if it works and is unrelated; if updating or overwriting it fixes a cart refresh issue (including the `cart-code` bridge deferred swap gap, missing drawer refresh, or reload loop), back up the previous value privately, overwrite it on CS Dashboard, and verify on the merchant theme (roll back immediately if verification fails).
 
 A skill cannot watch app installs by itself. This skill is the check run by the coordinator (see the [CS Dashboard assessment](../reproduce-and-fix-issues/SKILL.md#cs-dashboard-assessment-before-source-edits)) whenever a BOGO+ ticket is worked. An install-time trigger would need a webhook or cron automation, not a skill.
 
 ## Safety rules
 
 - Read-only until the condition and an authorized write are established.
-- Never overwrite a non-empty existing script. Preserve the current shop customizations.
-- Save to the merchant shop only when the staff request or run policy authorizes that shop. Otherwise return the proposed script and evidence as a candidate.
+- Standing authorization applies to every non-`[verify]` authorized `[hstack] [bogo-plus]` run: save directly to CS Dashboard when `wizz_custom.cart_refresh_script` is empty (unless the ticket or staff explicitly prohibits store config changes). `[verify]` runs must NOT persist changes to CS Dashboard.
+- When a non-empty script already exists, leave it intact if it works and is unrelated; if overwriting or updating it fixes a confirmed cart refresh defect, save the previous value privately for rollback, overwrite it on CS Dashboard, preserve any still-needed shop customizations, and verify on the merchant theme (roll back immediately on failure).
 - Never use `MutationObserver` or `setTimeout` in the payload. Hook the owning theme event or lifecycle method instead.
 - A single refresh is not enough for `cart-code` campaigns with a checkout bridge: the app applies the final product code after this script runs. Hook the app's `cartDiscountCodesUpdate` request or defer the `/cart` reload until the swap settles.
 - Record the previous value privately, verify on the merchant theme, and roll back on failure.
@@ -26,7 +26,7 @@ A skill cannot watch app installs by itself. This skill is the check run by the 
    `node <benny-scripts>/sign-in-cs-dashboard.mjs bogo-plus` and continue on `authenticated`.
 3. Read the dashboard data directly and take `customScript`:
    `GET /admin/cs/dashboard?shop=<domain>&_data=routes%2Fadmin.cs.dashboard`
-   A non-empty `customScript` normally ends the skill (see the deferred-swap exception above): report the existing script and stop.
+   If `customScript` is non-empty and working with no cart-refresh defect, report the existing script and stop. If it is empty, missing, broken, or updating it fixes a confirmed cart refresh defect, proceed to draft, back up the old script privately, overwrite, and verify.
 
 ## 2. Detect the theme refresh hook
 
@@ -62,7 +62,7 @@ Build the payload from the detected path:
 
 1. Reload the storefront and confirm `window._wizzCustomCartScript` equals the saved payload.
 2. Invoke it as the app does: `new Function("PAGE", window._wizzCustomCartScript)("product")`.
-3. Observe: no exception, drawer items/total/count rebuild, the drawer opens, and the reward bar or gift widget survives.
+3. Observe: no exception, drawer items/total/count rebuild, and the reward bar or gift widget survives. Confirm the drawer opens only when expected; for an unwanted drawer auto-open report, verify the automatic refresh updates items and totals **without** re-opening the drawer.
 4. Verify settled values against a fresh `GET /cart.js`: the applied code must be the campaign product code (not the bridge), every BOGO gift line must have `final_line_price` 0, and the rendered total must match the backend total.
 5. Run the real path for a `cart-code` campaign: enter the bridge code and confirm the drawer settles to the discounted total, not the pre-discount snapshot.
 6. On `/cart`, confirm exactly one reload, and only after settlement; the reloaded page must show the discounted total.

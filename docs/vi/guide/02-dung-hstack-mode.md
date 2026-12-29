@@ -64,9 +64,9 @@ Chức năng mới chưa xong khi chỉ có happy path chạy được. Dựng m
 | Liên chức năng | tương tác với discount, gift, cart, checkout, app/block khác; `localStorage`, metafield và cart property dùng chung; thứ tự ưu tiên và payload trùng lặp |
 | Hồi quy | các luồng hiện có phải giữ nguyên byte-for-byte, cùng các luồng lân cận được nêu trong ticket |
 
-**Fan out người viết kịch bản.** Dùng `hstack-swarm` (hoặc delegate trực tiếp bằng `hstack-agent`) để giao mỗi worker một mảng: UI/UX, biên chức năng, tích hợp liên chức năng và failure injection. Mỗi brief nêu rõ phạm vi, cách drive app, bằng chứng cần trả về và yêu cầu kết quả `PASS`, `ISSUES` hoặc `BLOCKED`. Worker chứng minh được lỗi phải báo tất cả lỗi chứng minh được, kèm bước tái hiện và bằng chứng.
+**Fan out người viết kịch bản.** Dùng `hstack-swarm` (hoặc delegate trực tiếp bằng `hstack-hoang-agent`) để giao mỗi worker một mảng: UI/UX, biên chức năng, tích hợp liên chức năng và failure injection. Mỗi brief nêu rõ phạm vi, cách drive app, bằng chứng cần trả về và yêu cầu kết quả `PASS`, `ISSUES` hoặc `BLOCKED`. Worker chứng minh được lỗi phải báo tất cả lỗi chứng minh được, kèm bước tái hiện và bằng chứng.
 
-**Chạy thật, không chỉ đọc code.** Worker thao tác trên bề mặt thật (Chrome DevTools MCP, CLI runtime, API hoặc event log), không chỉ đọc diff. Kịch bản nào sẽ chạy lại thì viết thành script hoặc checklist bền vững. Thiếu dữ liệu thì báo là gap; không được nới lỏng kịch bản để nó pass.
+**Chạy thật, không chỉ đọc code.** Worker chạy các kiểm tra local/CLI/runtime trong phạm vi được giao (giữ Chrome DevTools MCP và kiểm chứng store Shopify live ở coordinator). Kịch bản nào sẽ chạy lại thì viết thành script hoặc checklist bền vững. Thiếu dữ liệu thì báo là gap; không được nới lỏng kịch bản để nó pass.
 
 **Chặn và giữ lại.** Sửa những gì ma trận tìm ra, chạy lại, và giữ những case đã chứng minh lỗi thật. Chuyển chúng thành skill kiểm chứng riêng của project bằng `hstack-create-verification-skill`; feature map cùng các file `cross-feature-interactions.md` / `perf-and-ui-ux.md` là nơi lưu các kịch bản đó cho lần thay đổi sau. Chức năng chỉ được coi là xong khi ma trận pass trên các bề mặt đã nêu, các case liên chức năng pass và tập hồi quy không đổi.
 
